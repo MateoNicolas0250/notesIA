@@ -3168,6 +3168,46 @@ test(
 );
 
 test(
+  "tras revertir 0080 con la versión 2 aceptada, se vuelve a aplicar con el procedimiento de la guía",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, LEGAL_IN_CODE);
+      const user = consentUser(1);
+      await db.query(
+        `update autenticacion.usuarios set privacidad_version = 2, privacidad_aceptada_en = now(),
+           consentimiento_ia_version = 2, consentimiento_ia_decision = 'accepted',
+           consentimiento_ia_en = now() where id = $1`,
+        [user],
+      );
+      await db.query(legalDocumentsStagingSql());
+      await db.query(rollbackSql(LEGAL_IN_CODE));
+      const reverted = await snapshot(db);
+      await expect(migrate(db, LEGAL_IN_CODE)).rejects.toThrow("0080 refused");
+      expect(await snapshot(db)).toEqual(reverted);
+      // El borrado tal como está escrito en docs/LOCAL_DEVELOPMENT.md.
+      const guide = readFileSync(
+        new URL("../../../docs/LOCAL_DEVELOPMENT.md", import.meta.url),
+        "utf8",
+      );
+      const section = guide.slice(guide.indexOf("#### Volver a aplicar 0080"));
+      const removal = section.match(/```sql\n(delete from [\s\S]*?)```/)?.[1];
+      await db.query(removal as string);
+      await migrate(db, LEGAL_IN_CODE);
+      expect(
+        (
+          await db.query(
+            `select terminos_version as terms, privacidad_version as privacy,
+               consentimiento_ia_version as ai, consentimiento_ia_decision as decision
+             from autenticacion.usuarios where id = $1`,
+            [user],
+          )
+        ).rows,
+      ).toEqual([{ terms: 1, privacy: null, ai: null, decision: null }]);
+    }),
+  TIMEOUT_MS,
+);
+
+test(
   "quien aceptó la versión 1 conserva su constancia y debe aceptar las nuevas",
   () =>
     withSeededBaseline(async (db) => {

@@ -34,6 +34,12 @@ const VERSION_1 = [
   },
 ];
 
+/** Huella de la versión 2. Cambiarla solo antes de publicarla; después, un texto nuevo es otra versión. */
+const VERSION_2 = {
+  ai: "c02bd921566520a261618a7c3268c552a842eb6287d7aff394226ad705562228",
+  privacy: "c7c33a5ba54dfe3a483df1ae2f85141cd412f0062ae7338b8884dde07b313188",
+};
+
 const withHash = (documents: typeof legalDocuments) =>
   documents.map(({ content, ...document }) => ({ ...document, sha256: sha256(content) }));
 
@@ -54,6 +60,11 @@ test("la privacidad y el permiso de IA vigentes son la versión 2; los términos
     ["terms", 1],
   ]);
   expect(withHash(legalDocuments)[2]).toEqual(VERSION_1[2] as never);
+  expect(
+    withHash(legalDocuments)
+      .slice(0, 2)
+      .map(({ type, sha256: hash }) => [type, hash]),
+  ).toEqual(Object.entries(VERSION_2));
   const previousIds = new Set(VERSION_1.map(({ id }) => id));
   for (const { type, content, id } of legalDocuments.slice(0, 2)) {
     expect(previousIds.has(id)).toBe(false);

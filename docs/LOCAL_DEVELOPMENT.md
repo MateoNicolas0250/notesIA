@@ -370,12 +370,12 @@ uno, con versión y fecha. El historial de decisiones y los demás textos quedan
 respaldo.
 
 - Una aceptación vigente (la última decisión de la cuenta sobre ese tipo) solo se conserva si
-  el texto aceptado es exactamente el incluido, en español: se compara la huella SHA-256 del
+  el texto aceptado es exactamente la versión 1 publicada, en español: se compara la huella SHA-256 del
   contenido, no el id ni la versión. Si alguna es de otro texto, aunque cambie un salto de
   línea, la migración falla con `0080 refused`, nombra cada documento y cuántas cuentas lo
   tienen aceptado, y no cambia nada (como todo lo pendiente va en una transacción, tampoco
   queda aplicada ninguna otra migración).
-- Una revocación de IA sobre el texto incluido sigue revocada. Una revocación sobre otro
+- Una revocación de IA sobre la versión 1 sigue revocada. Una revocación sobre otro
   texto no se traslada: la cuenta queda sin decisión de IA, que también impide usarla.
 - Sin documentos o sin decisiones, migra sin más.
 
@@ -404,9 +404,9 @@ group by u.tipo, u.version, u.idioma, u.id
 order by u.tipo, u.idioma, u.version;
 ```
 
-La migración solo mira lo aceptado. Para saber además si lo publicado es lo que mostrará la
-app, comparar con esas huellas la de la última versión publicada de cada tipo; una distinta
-que nadie haya aceptado no detiene la migración, pero dejaría de mostrarse:
+La migración solo mira lo aceptado. Para saber además si lo publicado es la versión 1 que
+reconoce, comparar con esas huellas la de la última versión publicada de cada tipo; una
+distinta que nadie haya aceptado no detiene la migración, pero dejaría de mostrarse:
 
 ```sql
 select distinct on (tipo, idioma) tipo, idioma, version, id,
@@ -416,8 +416,9 @@ where publicado_en is not null
 order by tipo, idioma, version desc;
 ```
 
-En producción, una negativa significa que lo aceptado no es lo que trae el código: no borrar
-nada y revisar los textos. Solo en una base de desarrollo con documentos de prueba, ejecutar
+En producción, la primera vez que se aplica, una negativa significa que lo aceptado no es la
+versión 1 que reconoce: no borrar nada y revisar los textos. Al volver a aplicarla después de
+revertirla puede negarse por otra razón (ver «Volver a aplicar 0080»). Solo en una base de desarrollo con documentos de prueba, ejecutar
 como `postgres` lo siguiente por cada fila de la comprobación. Borra las decisiones de ese
 tipo de las cuentas afectadas, que tendrán que aceptar otra vez; después repetir la
 comprobación y volver a migrar:
@@ -443,6 +444,33 @@ las de `legal-documents-previous.ts`):
   cat packages/db/rollback/0080_textos_legales_en_codigo.sql
 } | psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d notesia_dev
 ```
+
+#### Volver a aplicar 0080 después de revertirla
+
+La reversión publica todas las versiones, así que el código anterior pide aceptar la última.
+`0080` solo reconoce la versión 1: si alguna cuenta tiene aceptada una posterior (de antes de
+revertir o aceptada después), vuelve a negarse con `0080 refused`, nombra esas versiones y no
+cambia nada. Para volver a aplicarla, con la API y el worker detenidos, respaldo previo y como
+`postgres`:
+
+1. Guardar la constancia de las decisiones sobre versiones posteriores. El archivo contiene
+   datos privados: conservarlo junto al respaldo, nunca en el repositorio.
+
+```sql
+\copy (select c.usuario_id, d.tipo, d.version, c.decision, c.registrado_en from dominio.consentimientos c join dominio.documentos_privacidad d on d.id = c.documento_id where d.version > 1 order by 1, 2, c.orden) to 'consentimientos-posteriores.csv' with (format csv, header)
+```
+
+2. Borrar solo las aceptaciones de versiones posteriores:
+
+```sql
+delete from dominio.consentimientos c
+using dominio.documentos_privacidad d
+where d.id = c.documento_id and d.version > 1 and c.decision = 'accepted';
+```
+
+3. Volver a migrar. Esas cuentas tendrán que aceptar otra vez la versión vigente. Una
+   revocación de IA sobre una versión posterior no se traslada: la cuenta queda sin decisión
+   de IA, que también impide usarla.
 
 `db:test:migration-data:local` crea una base temporal hasta `0066`, la llena con las
 filas sintéticas de `packages/db/scripts/migration-data-seed.sql`, aplica lo pendiente
