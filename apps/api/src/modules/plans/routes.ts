@@ -120,9 +120,8 @@ async function context(dependencies: Dependencies, userId: string, from: string,
   if (!profile) return null;
   const startsAt = localDayBounds(from, profile.timeZone).startsAt;
   const endsAt = localDayBounds(through, profile.timeZone).startsAt;
-  const [rules, exceptions, events, activities, logged] = await Promise.all([
+  const [rules, events, activities, logged] = await Promise.all([
     dependencies.availability.listRules(userId),
-    dependencies.availability.listExceptions(userId, shiftLocalDate(from, -1), through),
     dependencies.events.listInRange(userId, {
       startsAt: new Date(startsAt),
       endsAt: new Date(endsAt),
@@ -135,7 +134,6 @@ async function context(dependencies: Dependencies, userId: string, from: string,
     through,
     timeZone: profile.timeZone,
     rules: rules.filter((rule) => !rule.archivedAt),
-    exceptions,
     blocked: events.map((event) => ({
       startsAt: event.startsAt.toISOString(),
       endsAt: event.endsAt.toISOString(),

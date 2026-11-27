@@ -86,9 +86,8 @@ export function createAutoPlanner(pool: Pool) {
       const through = shiftLocalDate(today, AUTO_PLAN_DAYS);
       const startsAt = localDayBounds(from, profile.timeZone).startsAt;
       const endsAt = localDayBounds(through, profile.timeZone).startsAt;
-      const [rules, exceptions, busy, pending, logged] = await Promise.all([
+      const [rules, busy, pending, logged] = await Promise.all([
         availability.listRules(userId),
-        availability.listExceptions(userId, shiftLocalDate(from, -1), through),
         events.listInRange(userId, { startsAt: new Date(startsAt), endsAt: new Date(endsAt) }),
         activities.listForPlanning(userId),
         timeEntries.sumByActivity(userId),
@@ -110,7 +109,6 @@ export function createAutoPlanner(pool: Pool) {
             through,
             timeZone: profile.timeZone,
             rules: rules.filter((rule) => !rule.archivedAt),
-            exceptions,
             blocked: busy.map((event) => ({
               startsAt: event.startsAt.toISOString(),
               endsAt: event.endsAt.toISOString(),

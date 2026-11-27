@@ -72,8 +72,6 @@ function toFields(input: ActivityCreate | ActivityUpdate) {
 function toActivity(row: ActivityRow) {
   return activitySchema.parse({
     id: row.id,
-    seriesId: row.seriesId,
-    occursOn: row.occursOn,
     kind: row.kind,
     title: row.title,
     description: row.description,
@@ -115,9 +113,9 @@ export function registerActivityRoutes(app: Hono, dependencies: Dependencies) {
     const status = statusQuery ? activityStatusSchema.safeParse(statusQuery) : null;
     if (status && !status.success)
       return error(422, "VALIDATION_FAILED", "Estado de tarea inválido.");
-    const seriesId = c.req.query("seriesId");
-    if (seriesId !== undefined && !z.uuid().safeParse(seriesId).success)
-      return error(422, "VALIDATION_FAILED", "Serie de tarea inválida.");
+    // El filtro por serie se retiró: ignorarlo devolvería todas las tareas.
+    if (c.req.query("seriesId") !== undefined)
+      return error(422, "VALIDATION_FAILED", "Filtro de tareas inválido.");
     const dueOn = c.req.query("dueOn");
     if (dueOn && !z.iso.date().safeParse(dueOn).success)
       return error(422, "VALIDATION_FAILED", "Fecha de agenda inválida.");
@@ -164,7 +162,6 @@ export function registerActivityRoutes(app: Hono, dependencies: Dependencies) {
       archived: archivedQuery === "true",
       cursor,
       status: status?.success ? status.data : undefined,
-      seriesId,
       dayBounds,
     });
     const pageRows = rows.slice(0, 20);

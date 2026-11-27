@@ -195,15 +195,6 @@ for (const action of ["archive", "restore"])
 for (const action of ["complete", "reopen", "cancel", "start", "pause"])
   add("POST", `/v1/activities/:id/${action}`, "activitySchema", "activityTransitionSchema");
 add("PATCH", "/v1/activities/:id/progress", "activitySchema", "activityProgressSchema");
-add("GET", "/v1/activity-series", "activitySeriesPageSchema");
-add("GET", "/v1/activity-series/:id", "activitySeriesSchema");
-add(
-  "POST",
-  "/v1/activity-series",
-  "activitySeriesSchema",
-  "activitySeriesCreateSchema",
-  [200, 201],
-);
 
 add("GET", "/v1/activities/:activityId/subtasks", "subtaskPageSchema");
 add("GET", "/v1/activities/:activityId/subtasks/:subtaskId", "subtaskSchema");
@@ -304,14 +295,6 @@ add(
 );
 for (const action of ["archive", "restore"])
   add("POST", `/v1/availability-rules/:id/${action}`, "availabilityRuleSchema", "versionSchema");
-add("GET", "/v1/availability-exceptions", "availabilityExceptionListSchema");
-add(
-  "PUT",
-  "/v1/availability-exceptions/:date",
-  "availabilityExceptionSchema",
-  "availabilityExceptionWriteSchema",
-  [200, 201],
-);
 add("GET", "/v1/availability/capacity", "availabilityCapacitySchema");
 
 add("POST", "/v1/plans/preview", "planSchema", "planPreviewSchema", [200, 201]);
@@ -520,7 +503,6 @@ const parameterName = (path: string, name: string) =>
     ? name
     : ({
         activities: "activityId",
-        "activity-series": "seriesId",
         "calendar-events": "eventId",
         "availability-rules": "ruleId",
         plans: "planId",
@@ -560,21 +542,18 @@ const queries: Record<string, object[]> = {
         enum: ["backlog", "planned", "in_progress", "completed", "cancelled"],
       },
     },
-    { in: "query", name: "seriesId", schema: { type: "string", format: "uuid" } },
     dateQuery("dueOn"),
     dateQuery("dueFrom"),
     dateQuery("dueThrough"),
   ],
   "/activities/{activityId}/history": [cursorQuery()],
   "/activities/{activityId}/subtasks": [archivedQuery(), cursorQuery()],
-  "/activity-series": [cursorQuery()],
   "/calendar-events": [
     archivedQuery(),
     cursorQuery(),
     dateQuery("on"),
     ...rangeQuery().map((item) => ({ ...item, required: false })),
   ],
-  "/availability-exceptions": rangeQuery(),
   "/availability/capacity": rangeQuery(),
   "/risk-assessments": rangeQuery(),
   "/plans/history": [cursorQuery()],

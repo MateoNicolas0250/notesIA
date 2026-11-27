@@ -175,7 +175,6 @@ CREATE INDEX eventos_calendario_usuario_tiempo_idx
 CREATE TABLE actividades (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   usuario_id uuid NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
-  recurrencia_padre_id uuid REFERENCES actividades(id) ON DELETE SET NULL,
   tipo tipo_actividad NOT NULL,
   titulo varchar(240) NOT NULL,
   descripcion text,
@@ -185,9 +184,6 @@ CREATE TABLE actividades (
   fecha_limite timestamptz,
   minutos_estimados integer CHECK (minutos_estimados IS NULL OR minutos_estimados > 0),
   porcentaje_progreso smallint NOT NULL DEFAULT 0 CHECK (porcentaje_progreso BETWEEN 0 AND 100),
-  regla_recurrencia text,
-  zona_horaria_recurrencia varchar(64),
-  recurrencia_hasta timestamptz,
   origen origen_registro NOT NULL DEFAULT 'manual',
   completado_en timestamptz,
   cancelado_en timestamptz,
@@ -256,23 +252,6 @@ CREATE TABLE reglas_disponibilidad (
 );
 CREATE INDEX reglas_disponibilidad_usuario_dia_semana_idx
   ON reglas_disponibilidad (usuario_id, dia_semana)
-  WHERE eliminado_en IS NULL;
-
-CREATE TABLE excepciones_disponibilidad (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  usuario_id uuid NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
-  tipo tipo_disponibilidad NOT NULL,
-  inicia_en timestamptz NOT NULL,
-  termina_en timestamptz NOT NULL,
-  motivo varchar(240),
-  creado_en timestamptz NOT NULL DEFAULT now(),
-  actualizado_en timestamptz NOT NULL DEFAULT now(),
-  eliminado_en timestamptz,
-  version integer NOT NULL DEFAULT 1 CHECK (version > 0),
-  CHECK (termina_en > inicia_en)
-);
-CREATE INDEX excepciones_disponibilidad_usuario_tiempo_idx
-  ON excepciones_disponibilidad (usuario_id, inicia_en, termina_en)
   WHERE eliminado_en IS NULL;
 
 CREATE TABLE planes (
@@ -672,10 +651,6 @@ FOR EACH ROW EXECUTE FUNCTION establecer_actualizado_en_y_version('plain');
 
 CREATE TRIGGER reglas_disponibilidad_actualizado_trg
 BEFORE UPDATE ON reglas_disponibilidad
-FOR EACH ROW EXECUTE FUNCTION establecer_actualizado_en_y_version('versioned');
-
-CREATE TRIGGER excepciones_disponibilidad_actualizado_trg
-BEFORE UPDATE ON excepciones_disponibilidad
 FOR EACH ROW EXECUTE FUNCTION establecer_actualizado_en_y_version('versioned');
 
 CREATE TRIGGER planes_actualizado_trg

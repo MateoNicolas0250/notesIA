@@ -4,7 +4,6 @@ import type {
   AccountDeletionRepository,
   AccountExportRepository,
   ActivityRepository,
-  ActivitySeriesRepository,
   AdminRateLimiter,
   AdminRepository,
   AiContextRepository,
@@ -43,7 +42,6 @@ import { supportedAuthRoutes } from "./auth/supported-routes";
 import { registerAccountDeletionRoutes } from "./modules/account-deletion/routes";
 import { registerAccountExportRoutes } from "./modules/account-export/routes";
 import { registerActivityRoutes } from "./modules/activities/routes";
-import { registerActivitySeriesRoutes } from "./modules/activity-series/routes";
 import { registerAdminRoutes } from "./modules/admin/routes";
 import type { AiFetch } from "./modules/ai/adapters";
 import type { AiGateway } from "./modules/ai/gateway";
@@ -73,11 +71,6 @@ type MeDependencies = {
 type ActivityDependencies = {
   getSession(headers: Headers): Promise<Session | null>;
   activities: ActivityRepository;
-  profiles: ProfileRepository;
-};
-type ActivitySeriesDependencies = {
-  getSession(headers: Headers): Promise<Session | null>;
-  series: ActivitySeriesRepository;
   profiles: ProfileRepository;
 };
 type SubtaskDependencies = {
@@ -187,7 +180,6 @@ export function createApp(
   accountExportDependencies?: AccountExportDependencies,
   pushDependencies?: PushDependencies,
   accountDeletionDependencies?: AccountDeletionDependencies,
-  activitySeriesDependencies?: ActivitySeriesDependencies,
   observeHttp?: (event: HttpObservation) => void,
   observeTrace?: (event: TraceObservation) => void,
 ) {
@@ -505,7 +497,6 @@ export function createApp(
   if (accountExportDependencies) registerAccountExportRoutes(app, accountExportDependencies);
   if (pushDependencies) registerPushDeviceRoutes(app, pushDependencies);
   if (accountDeletionDependencies) registerAccountDeletionRoutes(app, accountDeletionDependencies);
-  if (activitySeriesDependencies) registerActivitySeriesRoutes(app, activitySeriesDependencies);
 
   app.get("/v1/health", (c) => c.json(healthSchema.parse({ status: "ok" })));
 

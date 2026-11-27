@@ -95,14 +95,7 @@ puede completar la respuesta cuando pierde el arrendamiento.
 `0028` añade solicitud, cancelación, purga y auditoría de eliminación de cuenta.
 La migración no borra cuentas existentes; las rutas y el worker quedan inactivos
 hasta configurar la política aprobada en ambas aplicaciones.
-`0029` añade series finitas de actividades. `POST /v1/activity-series` acepta una
-recurrencia diaria o semanal entre dos fechas locales inclusivas (máximo 366 días
-y 60 instancias), usa la zona horaria del perfil y genera todas las actividades
-en una transacción. `GET /v1/activity-series` pagina las series propias;
-`GET /v1/activities?seriesId=...` devuelve sus instancias. Cada instancia se
-edita por separado. La serie original es inmutable y un reintento con su mismo ID
-y contenido devuelve la serie creada; otro contenido devuelve conflicto.
-No existe generación indefinida ni edición masiva retroactiva.
+`0029` añadió series finitas de actividades; `0070` las retiró.
 `0030` indexa el tiempo de uso de IA para agregados administrativos acotados a
 31 días UTC. `0031` añade suspensión versionada de cuentas y paginación por fecha
 de creación. `GET /v1/admin/users` y `PUT /v1/admin/users/:userId/suspension`
@@ -157,6 +150,68 @@ verifica que conserva las filas aún vigentes.
 `0067` retira `autenticacion.verificaciones`, que Better Auth no usa. Si hay filas
 sin caducar, falla sin cambiar nada; las caducadas se descartan. Su rollback manual
 recrea la tabla vacía con su índice y permisos.
+
+`0070` retira «Un día diferente» y las tareas repetidas:
+
+- las tareas de una serie quedan como tareas sueltas con todos sus datos; la serie y
+  su vínculo quedan solo en el respaldo;
+- un día futuro sin horas (hoy incluido, en la zona de cada estudiante) pasa a ser la
+  hora ocupada «Día sin estudio» de ese día local completo, que el estudiante puede
+  editar o borrar. Si el horario semanal de ese día cruza la medianoche, sus horas
+  del día siguiente vuelven a estar disponibles;
+- los días pasados se descartan;
+- se aplica con la API y el worker detenidos, como hace el lanzador. Con el worker
+  revisando riesgos, la migración podría quedarse esperando sin que PostgreSQL
+  detecte el interbloqueo;
+- un día futuro con horas propias no tiene equivalente. La migración falla con
+  `0070 refused` y nombra cada uno (`user <id> on <fecha> (HH:MM-HH:MM)`). No cambia
+  nada: como todo lo pendiente va en una sola transacción, tampoco queda aplicada
+  ninguna otra migración, y `iniciar-notesia-local.sh` se detiene ahí.
+
+Para revisar esos días, antes de volver a migrar y con la API y el worker detenidos,
+ejecutar como `postgres`. `horario_semanal` es lo que valdrá ese día sin sus horas
+propias (una hora mayor que 24:00 termina al día siguiente):
+
+```sql
+with futuros as (
+  select e.usuario_id, e.fecha, p.zona_horaria
+  from dominio.excepciones_disponibilidad e
+  join dominio.perfiles_usuario p on p.usuario_id = e.usuario_id
+  where e.fecha >= (now() at time zone p.zona_horaria)::date
+)
+select f.usuario_id, f.zona_horaria, f.fecha,
+  string_agg(to_char(make_interval(mins => v.minuto_inicio::integer), 'HH24:MI') || '-'
+    || to_char(make_interval(mins => v.minuto_fin::integer), 'HH24:MI'), ', '
+    order by v.posicion) as horas_del_dia,
+  (select string_agg(to_char(make_interval(mins => r.minuto_inicio::integer), 'HH24:MI') || '-'
+      || to_char(make_interval(mins => r.minuto_fin::integer), 'HH24:MI'), ', '
+      order by r.minuto_inicio)
+    from dominio.reglas_disponibilidad r
+    where r.usuario_id = f.usuario_id and r.archivado_en is null
+      and r.dia_semana = extract(isodow from f.fecha)) as horario_semanal
+from futuros f
+join dominio.ventanas_excepcion v on v.usuario_id = f.usuario_id and v.fecha = f.fecha
+group by f.usuario_id, f.zona_horaria, f.fecha
+order by f.usuario_id, f.fecha;
+```
+
+Resolver cada día según lo que decida su estudiante, siempre por usuario y fecha, y
+volver a migrar:
+
+```sql
+-- No estudiar ese día: la migración lo convierte en hora ocupada.
+delete from dominio.ventanas_excepcion where usuario_id = '<id>' and fecha = '<fecha>';
+
+-- Usar el horario semanal: se descartan sus horas propias.
+delete from dominio.excepciones_disponibilidad
+where usuario_id = '<id>' and fecha = '<fecha>';
+```
+
+Si quería estudiar menos que en su horario semanal, usar la segunda opción y, ya
+migrado, añadir horas ocupadas sobre lo que no quiera usar. Las horas propias fuera
+del horario semanal no tienen equivalente. Estos borrados no avanzan la revisión de
+planificación: el worker rehace el plan en el siguiente cambio o día. La reversión
+manual recupera la estructura vacía y conserva las horas ocupadas creadas.
 
 `db:test:migration-data:local` crea una base temporal hasta `0066`, la llena con las
 filas sintéticas de `packages/db/scripts/migration-data-seed.sql`, aplica lo pendiente
@@ -291,7 +346,7 @@ Antes de ejecutar la suite de integración local, detener cualquier instancia de
 las pruebas verifican. CI usa una base y procesos exclusivos.
 
 `contracts/openapi.yaml` se genera con `bun run contracts:generate` a partir de
-las 100 rutas explícitas de Hono y los esquemas Zod. También describe las trece
+las 109 rutas explícitas de Hono y los esquemas Zod. También describe las trece
 operaciones de autenticación permitidas, incluidas verificación de correo,
 renovación de códigos de respaldo y rotación de TOTP. `contracts:check` compara el archivo con
 el código y falla si una ruta Hono o el filtro de Better Auth cambian sin actualizar su
@@ -339,7 +394,7 @@ genera tráfico. Una transición a estado saludable envía una instantánea
 deduplicación del receptor forma parte del contrato operativo.
 
 El móvil ofrece los flujos funcionales del MVP: cuenta, perfil, privacidad,
-periodos, materias, actividades y estados, subtareas, recurrencia, eventos, agenda
+periodos, materias, actividades y estados, subtareas, eventos, agenda
 diaria/semanal/mensual, disponibilidad, planes, riesgo, tiempo, estadísticas,
 notificaciones, preferencias, cuenta, sincronización offline e IA. La barra
 principal enlaza Inicio, Agenda, Actividades, Materias y Perfil; Herramientas da
@@ -398,9 +453,6 @@ plist y referencias del proyecto, pero no se declara un build iOS aprobado.
   `archive`/`restore`. `weekday` usa 1 = lunes a 7 = domingo. `startMinute` y
   `endMinute` son minutos locales desde el inicio del día; un `endMinute` mayor que
   1440 representa una ventana que cruza medianoche.
-- `GET /v1/availability-exceptions?from=...&through=...` y
-  `PUT /v1/availability-exceptions/:date`. `windows: []` reemplaza la disponibilidad
-  del día por ninguna. `version: null` crea, una versión positiva reemplaza.
 - `GET /v1/availability/capacity?from=...&through=...` entrega huecos UTC después de
   descontar eventos fijos. `through` es exclusivo y el rango máximo es 31 días.
 - `GET /v1/calendar-events?from=...&through=...` y

@@ -8,10 +8,6 @@ export {
   createAccountExportRepository,
 } from "./account-export-repository";
 export { type ActivityRepository, createActivityRepository } from "./activity-repository";
-export {
-  type ActivitySeriesRepository,
-  createActivitySeriesRepository,
-} from "./activity-series-repository";
 export { type AdminRateLimiter, createAdminRateLimiter } from "./admin-rate-limiter";
 export {
   type AdminDocument,

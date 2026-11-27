@@ -1,11 +1,7 @@
 import {
-  type AvailabilityExceptionWrite,
   type AvailabilityRuleCreate,
   type AvailabilityRuleUpdate,
   availabilityCapacitySchema,
-  availabilityExceptionListSchema,
-  availabilityExceptionSchema,
-  availabilityExceptionWriteSchema,
   availabilityRuleCreateSchema,
   availabilityRuleListSchema,
   availabilityRuleSchema,
@@ -37,24 +33,6 @@ export function setAvailabilityRuleArchived(id: string, version: number, archive
     `/availability-rules/${encodeURIComponent(id)}/${archived ? "archive" : "restore"}`,
     availabilityRuleSchema,
     { method: "POST", body: versionSchema.parse({ version }) },
-  );
-}
-
-export function listAvailabilityExceptions(from: string, through: string) {
-  return requestJson(
-    `/availability-exceptions?${new URLSearchParams({ from, through }).toString()}`,
-    availabilityExceptionListSchema,
-  );
-}
-
-export function replaceAvailabilityException(date: string, input: AvailabilityExceptionWrite) {
-  return requestJson(
-    `/availability-exceptions/${encodeURIComponent(date)}`,
-    availabilityExceptionSchema,
-    {
-      method: "PUT",
-      body: availabilityExceptionWriteSchema.parse(input),
-    },
   );
 }
 

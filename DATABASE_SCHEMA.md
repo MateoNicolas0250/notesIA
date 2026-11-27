@@ -54,10 +54,11 @@ La migración 0069 retiró la racha: las tablas `dias_racha` y `progreso_descans
 | Tabla | Función |
 |---|---|
 | `reglas_disponibilidad` | Ventanas semanales. |
-| `excepciones_disponibilidad` | Cambios por fecha. |
 | `planes` | Versiones, incluida vista previa `draft`. |
 | `bloques_plan` | Segmentos asignados. |
 | `evaluaciones_riesgo` | Cálculo determinístico versionado. |
+
+La migración 0070 retiró «Un día diferente» (`excepciones_disponibilidad` y `ventanas_excepcion`) y las tareas repetidas (`series_actividades` y las columnas `serie_id` y `ocurre_el` de `actividades`). Las tareas de una serie quedan como tareas sueltas con todos sus datos. Un día futuro sin horas, hoy incluido en la zona de cada estudiante, pasa a ser la hora ocupada «Día sin estudio» de ese día local; un día futuro con horas propias detiene la migración, que lo nombra y no cambia nada. Lo demás queda solo en el respaldo; la reversión recupera la estructura vacía y conserva esas horas ocupadas.
 
 ### IA
 
@@ -105,7 +106,6 @@ erDiagram
     actividades ||--o{ registros_tiempo : mide
     usuarios ||--o{ eventos_calendario : reserva
     usuarios ||--o{ reglas_disponibilidad : define
-    usuarios ||--o{ excepciones_disponibilidad : modifica
     usuarios ||--o{ planes : genera
     planes ||--o{ bloques_plan : contiene
     planes |o--o{ planes : deriva
@@ -127,7 +127,6 @@ erDiagram
 - `minutos_estimados`: estimación confirmada.
 - `porcentaje_progreso`: 0–100.
 - `prioridad`: baja, media, alta o crítica.
-- `regla_recurrencia`: RFC 5545.
 - `version`: sincronización optimista.
 - `eliminado_en`: tombstone.
 
@@ -157,7 +156,7 @@ El tiempo real se obtiene de `registros_tiempo`; no se acepta como dato autorita
 
 ### `reglas_disponibilidad`
 
-Una fila no cruza medianoche. Se divide cuando hace falta. Las excepciones tienen prioridad.
+Una fila no cruza medianoche. Se divide cuando hace falta.
 
 ### `planes`
 
@@ -235,7 +234,7 @@ Usan `eliminado_en`:
 - usuarios;
 - eventos_calendario;
 - actividades;
-- reglas/excepciones de disponibilidad.
+- reglas de disponibilidad.
 
 No usan soft delete:
 

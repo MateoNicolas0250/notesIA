@@ -7,7 +7,6 @@ const source = {
     through: "2026-10-06",
     timeZone: "Etc/UTC",
     rules: [{ weekday: 1, startMinute: 540, endMinute: 720 }],
-    exceptions: [],
     blocked: [],
   },
   activities: [

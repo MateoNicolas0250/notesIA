@@ -27,7 +27,7 @@ export const closestDaily = (minutes: number) =>
   ).value;
 
 /** Dos horas después de `start`, sin pasar de las 23. */
-export const twoHoursAfter = (start: string) =>
+const twoHoursAfter = (start: string) =>
   `${String(Math.min(23, Number(start.slice(0, 2)) + 2)).padStart(2, "0")}:${start.slice(3)}`;
 
 /** Si el fin es igual o anterior al inicio, el tramo termina al día siguiente. */

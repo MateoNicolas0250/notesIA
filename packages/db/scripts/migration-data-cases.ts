@@ -31,8 +31,21 @@ export type MigrationDataCase = {
    * apartar de `actual` y comprobar en `verify`.
    */
   intendedChanges?: (expected: Snapshot, actual: Snapshot) => void;
+  /**
+   * Cuántos valores avanza una secuencia ("esquema.tabla.columna") porque la tarea añade filas.
+   */
+  sequenceAdvances?: Record<string, number>;
   /** Comprobaciones sobre la base ya migrada, por ejemplo los traspasos. */
   verify?: (db: Client) => Promise<void>;
+};
+
+/** Título de la hora ocupada que reemplaza a un día futuro sin horas de estudio (0070). */
+export const BUSY_DAY_TITLE = "Día sin estudio";
+/** Zona de cada estudiante con un día futuro sin horas; cada uno recibe una hora ocupada. */
+const BUSY_DAY_ZONES: Record<string, string> = {
+  "a0000000-0000-4000-8000-000000000001": "America/Bogota",
+  "a0000000-0000-4000-8000-000000000002": "Pacific/Kiritimati",
+  "a0000000-0000-4000-8000-000000000003": "Pacific/Pago_Pago",
 };
 
 export const migrationDataCases: MigrationDataCase[] = [
@@ -110,6 +123,99 @@ export const migrationDataCases: MigrationDataCase[] = [
       "dominio.notificaciones": "tipo = 'streak_at_risk'",
       "dominio.envios_push": `notificacion_id in (
         select id from dominio.notificaciones where tipo = 'streak_at_risk')`,
+    },
+  },
+  {
+    name: "T3: se retiran «Un día diferente» y las tareas repetidas",
+    // Dos zonas que siempre están en fechas distintas (25 horas de diferencia): «hoy» se decide
+    // con la de cada estudiante. Administración (Kiritimati): hoy y ayer sin horas. Baja (Pago
+    // Pago): hoy sin horas y ayer con horas, que ya pasó y no detiene la migración. Además, otra
+    // tarea de la serie, completada, editada aparte y con una subtarea.
+    seed: `
+      update dominio.perfiles_usuario set zona_horaria = 'Pacific/Kiritimati'
+        where usuario_id = 'a0000000-0000-4000-8000-000000000002';
+      update dominio.perfiles_usuario set zona_horaria = 'Pacific/Pago_Pago'
+        where usuario_id = 'a0000000-0000-4000-8000-000000000003';
+      insert into dominio.excepciones_disponibilidad (usuario_id, fecha)
+      select p.usuario_id, (now() at time zone p.zona_horaria)::date - dias.atras
+      from dominio.perfiles_usuario p cross join (values (0), (1)) as dias (atras)
+      where p.usuario_id = 'a0000000-0000-4000-8000-000000000002'
+        or (p.usuario_id = 'a0000000-0000-4000-8000-000000000003' and dias.atras = 0);
+      with ayer as (
+        insert into dominio.excepciones_disponibilidad (usuario_id, fecha)
+        select usuario_id, (now() at time zone zona_horaria)::date - 1
+        from dominio.perfiles_usuario
+        where usuario_id = 'a0000000-0000-4000-8000-000000000003'
+        returning usuario_id, fecha
+      )
+      insert into dominio.ventanas_excepcion
+        (usuario_id, fecha, posicion, minuto_inicio, minuto_fin)
+      select usuario_id, fecha, 0, 600, 720 from ayer;
+      insert into dominio.actividades
+        (id, usuario_id, tipo, titulo, descripcion, estado, prioridad, inicio_minimo,
+         fecha_limite, minutos_estimados, porcentaje_progreso, completado_en, version, serie_id,
+         ocurre_el) values
+        ('b1000000-0000-4000-8000-0000000000c3', 'a0000000-0000-4000-8000-000000000001',
+         'routine', 'Repaso editado aparte', 'Instancia sintética', 'completed', 'high',
+         '2026-01-12T05:00:00Z', '2026-01-13T04:59:59.999Z', 50, 100, '2026-01-12T18:00:00Z', 4,
+         'b0000000-0000-4000-8000-000000000001', '2026-01-12');
+      insert into dominio.subtareas (id, usuario_id, actividad_id, titulo) values
+        ('b2000000-0000-4000-8000-0000000000c3', 'a0000000-0000-4000-8000-000000000001',
+         'b1000000-0000-4000-8000-0000000000c3', 'Paso de la serie');
+    `,
+    // Las excepciones y sus ventanas se descartan con sus tablas (los días futuros sin horas
+    // quedan como horas ocupadas). Las tareas de una serie solo pierden el vínculo: todo lo
+    // demás se compara fila a fila.
+    removes: [
+      "dominio.series_actividades",
+      "dominio.actividades.serie_id",
+      "dominio.actividades.ocurre_el",
+      "dominio.excepciones_disponibilidad",
+      "dominio.ventanas_excepcion",
+    ],
+    intendedChanges: (expected, actual) => {
+      // Las horas ocupadas nuevas se comprueban en `verify`.
+      const events = actual["dominio.eventos_calendario"];
+      if (events) events.rows = events.rows.filter((row) => row.titulo !== BUSY_DAY_TITLE);
+      // Cada una avanza la revisión de planificación: el worker rehace el plan.
+      for (const row of expected["dominio.revisiones_planificacion"]?.rows ?? [])
+        if (String(row.usuario_id) in BUSY_DAY_ZONES) row.revision = Number(row.revision) + 1;
+    },
+    sequenceAdvances: { "dominio.eventos_calendario.orden": Object.keys(BUSY_DAY_ZONES).length },
+    verify: async (db) => {
+      const busy = await db.query(
+        `select usuario_id, zona_horaria,
+           (inicia_en at time zone zona_horaria)::text as desde,
+           (termina_en at time zone zona_horaria)::text as hasta,
+           tipo, descripcion, bloqueado, origen, archivado_en, ultima_mutacion_id, version
+         from dominio.eventos_calendario where titulo = $1 order by usuario_id, inicia_en`,
+        [BUSY_DAY_TITLE],
+      );
+      // Solo hoy y los días posteriores; ayer se descarta.
+      const days = await db.query<{ user: string; day: string; next: string }>(
+        `select zones.key as user, dias.dia::text as day, (dias.dia + 1)::text as next
+         from jsonb_each_text($1::jsonb) zones
+         cross join lateral (select case zones.key
+             when 'a0000000-0000-4000-8000-000000000001' then date '2099-03-03'
+             else (now() at time zone zones.value)::date end as dia) dias
+         order by zones.key`,
+        [JSON.stringify(BUSY_DAY_ZONES)],
+      );
+      expect(busy.rows).toEqual(
+        days.rows.map(({ user, day, next }) => ({
+          usuario_id: user,
+          zona_horaria: BUSY_DAY_ZONES[user],
+          desde: `${day} 00:00:00`,
+          hasta: `${next} 00:00:00`,
+          tipo: "unavailable",
+          descripcion: null,
+          bloqueado: true,
+          origen: "manual",
+          archivado_en: null,
+          ultima_mutacion_id: null,
+          version: 1,
+        })),
+      );
     },
   },
 ];

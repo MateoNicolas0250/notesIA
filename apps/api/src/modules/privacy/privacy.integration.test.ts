@@ -1144,7 +1144,6 @@ test("only an administrator can publish documents and each action is audited", a
     "profile",
     "preferences",
     "notificationPreferences",
-    "activitySeries",
     "activities",
     "activityHistory",
     "subtasks",
@@ -1152,8 +1151,6 @@ test("only an administrator can publish documents and each action is audited", a
     "assistantSessions",
     "reports",
     "availabilityRules",
-    "availabilityExceptions",
-    "exceptionWindows",
     "plans",
     "planBlocks",
     "unscheduledWork",
@@ -1167,6 +1164,25 @@ test("only an administrator can publish documents and each action is audited", a
     "aiUsage",
   ]);
   expect(exportBody.data.account).toMatchObject([{ email: adminEmail }]);
+  // La tarea exportada ya no lleva datos de serie.
+  expect(Object.keys(exportBody.data.activities?.[0] ?? {})).toEqual([
+    "id",
+    "kind",
+    "title",
+    "description",
+    "status",
+    "priority",
+    "startAfterAt",
+    "deadlineAt",
+    "estimatedMinutes",
+    "progressPercent",
+    "completedAt",
+    "archivedAt",
+    "deletedAt",
+    "version",
+    "createdAt",
+    "updatedAt",
+  ]);
   expect(exportBody.data.roles).toMatchObject([{ role: "admin" }]);
   expect(exportBody.data.notificationPreferences).toMatchObject([{ deadlineLeadMinutes: 120 }]);
   expect(exportBody.data.notifications).toMatchObject([

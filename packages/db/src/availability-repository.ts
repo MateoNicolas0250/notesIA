@@ -1,7 +1,6 @@
-import type { Pool, PoolClient } from "pg";
+import type { Pool } from "pg";
 
 type RuleFields = { weekday: number; startMinute: number; endMinute: number };
-type Window = { startMinute: number; endMinute: number };
 type RuleRow = {
   id: string;
   weekday: number;
@@ -11,26 +10,10 @@ type RuleRow = {
   archivedAt: Date | null;
   updatedAt: Date;
 };
-type ExceptionRow = { date: string; version: number; updatedAt: Date; windows: Window[] };
 
 const ruleColumns = `id, dia_semana AS "weekday", minuto_inicio AS "startMinute",
   minuto_fin AS "endMinute", version, archivado_en AS "archivedAt",
   actualizado_en AS "updatedAt"`;
-
-async function loadException(client: Pool | PoolClient, userId: string, date: string) {
-  const row = await client.query<{ date: string; version: number; updatedAt: Date }>(
-    `select fecha::text AS date, version, actualizado_en AS "updatedAt"
-     from dominio.excepciones_disponibilidad where usuario_id = $1 and fecha = $2`,
-    [userId, date],
-  );
-  if (!row.rows[0]) return null;
-  const windows = await client.query<Window>(
-    `select minuto_inicio AS "startMinute", minuto_fin AS "endMinute"
-     from dominio.ventanas_excepcion where usuario_id = $1 and fecha = $2 order by posicion`,
-    [userId, date],
-  );
-  return { ...row.rows[0], windows: windows.rows };
-}
 
 export function createAvailabilityRepository(pool: Pool) {
   return {
@@ -89,74 +72,6 @@ export function createAvailabilityRepository(pool: Pool) {
         [userId, id, version, archived],
       );
       return result.rows[0] ?? null;
-    },
-    async listExceptions(userId: string, from: string, through: string) {
-      const result = await pool.query<{ date: string }>(
-        `select fecha::text AS date from dominio.excepciones_disponibilidad
-         where usuario_id = $1 and fecha >= $2 and fecha < $3 order by fecha`,
-        [userId, from, through],
-      );
-      const items: ExceptionRow[] = [];
-      for (const row of result.rows) {
-        const item = await loadException(pool, userId, row.date);
-        if (item) items.push(item);
-      }
-      return items;
-    },
-    async getException(userId: string, date: string) {
-      return loadException(pool, userId, date);
-    },
-    async replaceException(
-      userId: string,
-      date: string,
-      version: number | null,
-      windows: Window[],
-    ) {
-      const client = await pool.connect();
-      try {
-        await client.query("BEGIN");
-        if (version === null) {
-          const inserted = await client.query(
-            `insert into dominio.excepciones_disponibilidad (usuario_id, fecha)
-             values ($1,$2) on conflict do nothing returning fecha`,
-            [userId, date],
-          );
-          if (!inserted.rowCount) {
-            await client.query("ROLLBACK");
-            return null;
-          }
-        } else {
-          const updated = await client.query(
-            `update dominio.excepciones_disponibilidad set version = version + 1,
-             actualizado_en = now() where usuario_id = $1 and fecha = $2 and version = $3
-             returning fecha`,
-            [userId, date, version],
-          );
-          if (!updated.rowCount) {
-            await client.query("ROLLBACK");
-            return null;
-          }
-          await client.query(
-            `delete from dominio.ventanas_excepcion where usuario_id = $1 and fecha = $2`,
-            [userId, date],
-          );
-        }
-        for (const [position, window] of windows.entries()) {
-          await client.query(
-            `insert into dominio.ventanas_excepcion
-             (usuario_id, fecha, posicion, minuto_inicio, minuto_fin) values ($1,$2,$3,$4,$5)`,
-            [userId, date, position, window.startMinute, window.endMinute],
-          );
-        }
-        const row = await loadException(client, userId, date);
-        await client.query("COMMIT");
-        return row;
-      } catch (error) {
-        await client.query("ROLLBACK").catch(() => {});
-        throw error;
-      } finally {
-        client.release();
-      }
     },
   };
 }

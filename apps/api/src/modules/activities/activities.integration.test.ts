@@ -32,6 +32,7 @@ const app = createApp(
 
 const emailA = `activity-a-${crypto.randomUUID()}@example.test`;
 const emailB = `activity-b-${crypto.randomUUID()}@example.test`;
+const emailSingle = `activity-single-${crypto.randomUUID()}@example.test`;
 let cookieA = "";
 let cookieB = "";
 
@@ -64,7 +65,11 @@ afterAll(async () => {
         headers: { cookie, origin: "http://127.0.0.1:3000" },
       });
   }
-  await pool.query("DELETE FROM autenticacion.usuarios WHERE correo IN ($1, $2)", [emailA, emailB]);
+  await pool.query("DELETE FROM autenticacion.usuarios WHERE correo IN ($1, $2, $3)", [
+    emailA,
+    emailB,
+    emailSingle,
+  ]);
   await pool.end();
 });
 
@@ -476,4 +481,32 @@ test("summary counts today, pending, in progress and overdue for the owner only"
   expect(otherBody.pending).toBe(0);
   expect(otherBody.week.due).toBe(0);
   expect((await app.request("/v1/streak", { headers: { cookie: cookieA } })).status).toBe(404);
+});
+
+test("activities are standalone: no series fields and no series filter", async () => {
+  const { cookie } = await register(emailSingle);
+  const id = crypto.randomUUID();
+  const created = await app.request("/v1/activities", {
+    method: "POST",
+    headers: jsonHeaders(cookie),
+    body: JSON.stringify({
+      id,
+      kind: "routine",
+      title: "Tarea suelta",
+      description: null,
+      priority: "low",
+      startAfterAt: null,
+      deadlineAt: null,
+      estimatedMinutes: 30,
+    }),
+  });
+  expect(created.status).toBe(201);
+  const body = (await created.json()) as Record<string, unknown>;
+  expect(Object.keys(body).filter((key) => ["seriesId", "occursOn"].includes(key))).toEqual([]);
+  // Un filtro retirado se rechaza: ignorarlo devolvería todas las tareas como si fueran de la serie.
+  const filtered = await app.request(`/v1/activities?seriesId=${crypto.randomUUID()}`, {
+    headers: { cookie },
+  });
+  expect(filtered.status).toBe(422);
+  expect(await filtered.json()).toMatchObject({ code: "VALIDATION_FAILED" });
 });

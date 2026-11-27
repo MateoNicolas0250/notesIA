@@ -1,6 +1,6 @@
 # Reducir la base de datos de 51 a 22 tablas
 Rama `feature/reducir-bd-21` · entrega `ask-on-risk`, todo se acumula en esta rama y pasa junto a `main` al final (L18) · pronóstico 11 000–16 000 líneas cambiadas · pruebas: `bun run test` y las de cada app.
-Estado: T0–T2 verificadas y guardadas (L15–L24); sigue T3.
+Estado: T0–T3 verificadas y guardadas (L15–L26); sigue T4.
 
 ## Specs
 - **S1** Motivo: «Me acaban de decir que toca hacer más pequeña la bd»; «dicen que hay demasiadas tablas, que está muy grande la bd».
@@ -26,8 +26,8 @@ Estado: T0–T2 verificadas y guardadas (L15–L24); sigue T3.
 Cada tarea incluye migración (desde 0067), traspaso, pruebas, contratos y documentación, y deja build y pruebas en verde. Ruta: por decidir. «quedan» = tablas al terminar.
 - [x] **T0** Prueba de migración con datos + quitar `verificaciones` · quedan 50 · S4, S7 · bajo · delegada (contexto largo) · commit `eb3fb0c`
 - [x] **T1** Primero endurecer la prueba de datos (A1, L16); luego `auditoria` única (copiar detalle) · 49 · S4, S5 · alto · delegada (contexto largo) · commit `3b8fd87`
-- [x] **T2** Racha y cursor · 47 · S6 · medio · delegada (contexto largo)
-- [ ] **T3** Excepciones, ventanas y series · 44 · S6, S8 · medio
+- [x] **T2** Racha y cursor · 47 · S6 · medio · delegada (contexto largo) · commit `5797022`
+- [x] **T3** Excepciones, ventanas y series · 44 · S4, S6, S8 · medio · delegada (contexto largo)
 - [ ] **T4** Historial y tiempo registrado · 42 · S6, S8 · alto
 - [ ] **T5** `configuracion_ia` y sugerencias · 38 · S3, S6 · alto
 - [ ] **T6** Tres tablas de riesgo y trabajo sin asignar · 35 · S6 · alto
@@ -37,7 +37,7 @@ Cada tarea incluye migración (desde 0067), traspaso, pruebas, contratos y docum
 - [ ] **T10** Documentos y consentimientos · 29 · S5 · alto · necesita los textos publicados
 - [ ] **T11** Rol y eliminación de cuenta en `usuarios` · 27 · S5, S6 · alto
 - [ ] **T12** Perfil y estado del planificador en `usuarios`; unir preferencias en `preferencias_usuario` · 23 · S3, S6, S8 · alto
-- [ ] **T13** Latido por HTTP y verificación final de 22 · 22 · S3, S5 · medio
+- [ ] **T13** Latido por HTTP, verificación final de 22 y barrido de documentación (L25) · 22 · S3, S5 · medio
 Orden obligatorio: T1 antes de T5 y T10; T2 antes de T4.
 
 ## Log
@@ -65,3 +65,5 @@ Orden obligatorio: T1 antes de T5 y T10; T2 antes de T4.
 - **L22** Separación hecha (L20 resuelto): la carpeta del usuario `notesIA` volvió a `main` (`76c3590`, migraciones hasta 0066). El trabajo sigue en el worktree `../notesIA-reducir-bd` (rama `feature/reducir-bd-21`, sin `.env`). El ejecutor aislado apunta al worktree. No se sabe si el usuario ejecutó el arranque mientras su carpeta estuvo en la rama.
 - **L23** T2 (escritor): `0069_quitar_racha.sql`; quedan 47 tablas; la prueba de datos declara `deletedRows`. Informa 169 correctas y solo los 2 fallos conocidos (se quitaron 11 pruebas de racha y se añadieron 2). La sesión principal repitió la prueba de datos: 17/17. Pendiente de vista: Inicio y borrado de tarea en el teléfono, ficha de usuario en el panel. Quedan menciones en `MODELO_ER.drawio`, el `.docx` y un icono sin uso. Verificación independiente en curso.
 - **L24** Verificador independiente de T2: sin bloqueantes. Solo se borran avisos y envíos de racha; resto de API, planificador y push igual a `3b8fd87`; 169 correctas y los 2 fallos conocidos; móvil 29/29, panel 5/5. **Antes de producción (amplía L21):** detener API y worker durante la migración (se reprodujeron dos interbloqueos 40P01, sin pérdida) y publicar juntos API, worker, panel y APK. Restos: `MODELO_ER.drawio`, `fire: Flame` en `core/theme/icons.tsx` y el `.docx` sin revisar. Pendiente de vista en teléfono y panel.
+- **L25** T3 (escritor): `0070_quitar_dias_diferentes_y_series.sql`; quedan 44 tablas. 0070 se niega si hay un día futuro con franjas; los bloqueados completos pasan a hora ocupada. Una franja que cruza medianoche vuelve a dar horas en el día siguiente (antes la excepción también las quitaba); documentado. `?seriesId=` ahora responde 422. La sesión principal quitó los restos fuera de la superficie (`recurrence.ts` y su prueba, y el parámetro vacío de `createApp`) y repitió lint, typecheck, build de API, datos 25/25 y la suite: 167 correctas y solo los 2 fallos conocidos. Para T13, barrido de documentación: `ARCHITECTURE.md`, `docs/PRODUCT_REQUIREMENTS.md`, `TEST_STRATEGY.md`, `IMPLEMENTATION_PLAN.md`, `MVP_DELIVERY_PLAN.md`, `BACKEND_READINESS.md`, `MODELO_ER.drawio`, `DOCUMENTACION_SISTEMA.docx` e icono `fire` sin uso. Pendiente de vista en teléfono: Horario, Nueva tarea y «Día sin estudio» en Horas ocupadas y Agenda. Verificación independiente en curso.
+- **L26** Verificador independiente de T3: sin bloqueantes. Las actividades conservan todas sus columnas; planificador igual sin días diferentes; 167 correctas y los 2 conocidos; móvil 33/33. **Antes de producción:** avisar que una franja nocturna vuelve a dar horas la madrugada posterior a un «Día sin estudio»; comprobar versiones de zonas horarias (PostgreSQL y Bun difieren en 8 zonas, no en Guayaquil). Pendiente menor: la consulta `horario_semanal` de la guía omite la franja que llega del día anterior; el ejecutor imprime `Applied` antes de un rechazo; la prueba de correo puede superar 5 s con el equipo cargado. **A1 para T4:** la semilla debe incluir tareas de serie canceladas, archivadas, eliminadas y de tipo examen.

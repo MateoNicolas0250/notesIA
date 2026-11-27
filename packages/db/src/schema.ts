@@ -61,33 +61,12 @@ export const notificationPreferences = domainSchema.table("preferencias_avisos",
   updatedAt: timestamp("actualizado_en", { withTimezone: true }).notNull().defaultNow(),
 });
 
-export const activitySeries = domainSchema.table("series_actividades", {
-  id: uuid("id").primaryKey(),
-  sortOrder: bigint("orden", { mode: "bigint" }).notNull().generatedAlwaysAsIdentity(),
-  userId: uuid("usuario_id")
-    .notNull()
-    .references(() => authUsers.id, { onDelete: "cascade" }),
-  kind: text("tipo", { enum: ["academic_task", "personal", "routine"] }).notNull(),
-  title: varchar("titulo", { length: 240 }).notNull(),
-  description: text("descripcion"),
-  priority: text("prioridad", { enum: ["low", "medium", "high", "critical"] }).notNull(),
-  estimatedMinutes: integer("minutos_estimados").notNull(),
-  frequency: text("frecuencia", { enum: ["daily", "weekly"] }).notNull(),
-  startOn: date("inicia_el", { mode: "string" }).notNull(),
-  throughOn: date("hasta_el", { mode: "string" }).notNull(),
-  timeZone: text("zona_horaria").notNull(),
-  instanceCount: integer("cantidad_instancias").notNull(),
-  createdAt: timestamp("creado_en", { withTimezone: true }).notNull().defaultNow(),
-});
-
 export const activities = domainSchema.table("actividades", {
   id: uuid("id").primaryKey(),
   sortOrder: bigint("orden", { mode: "bigint" }).notNull().generatedAlwaysAsIdentity(),
   userId: uuid("usuario_id")
     .notNull()
     .references(() => authUsers.id, { onDelete: "cascade" }),
-  seriesId: uuid("serie_id").references(() => activitySeries.id, { onDelete: "cascade" }),
-  occursOn: date("ocurre_el", { mode: "string" }),
   kind: text("tipo", { enum: ["academic_task", "exam", "personal", "routine"] }).notNull(),
   title: varchar("titulo", { length: 240 }).notNull(),
   description: text("descripcion"),
@@ -184,23 +163,6 @@ export const availabilityRules = domainSchema.table("reglas_disponibilidad", {
   version: integer("version").notNull().default(1),
   archivedAt: timestamp("archivado_en", { withTimezone: true }),
   updatedAt: timestamp("actualizado_en", { withTimezone: true }).notNull().defaultNow(),
-});
-
-export const availabilityExceptions = domainSchema.table("excepciones_disponibilidad", {
-  userId: uuid("usuario_id")
-    .notNull()
-    .references(() => authUsers.id, { onDelete: "cascade" }),
-  date: date("fecha", { mode: "string" }).notNull(),
-  version: integer("version").notNull().default(1),
-  updatedAt: timestamp("actualizado_en", { withTimezone: true }).notNull().defaultNow(),
-});
-
-export const exceptionWindows = domainSchema.table("ventanas_excepcion", {
-  userId: uuid("usuario_id").notNull(),
-  date: date("fecha", { mode: "string" }).notNull(),
-  position: smallint("posicion").notNull(),
-  startMinute: smallint("minuto_inicio").notNull(),
-  endMinute: smallint("minuto_fin").notNull(),
 });
 
 export const planningRevisions = domainSchema.table("revisiones_planificacion", {

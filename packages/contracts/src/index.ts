@@ -535,30 +535,6 @@ export function activityCategory(kind: z.infer<typeof activityKindSchema>): Acti
   return kind === "personal" ? "personal" : "daily";
 }
 export const activityPrioritySchema = z.enum(["low", "medium", "high", "critical"]);
-export const activitySeriesCreateSchema = z.strictObject({
-  id: z.uuid(),
-  kind: z.enum(["academic_task", "personal", "routine"]),
-  title: z.string().trim().min(1).max(240),
-  description: z.string().trim().max(10000).nullable(),
-  priority: activityPrioritySchema,
-  estimatedMinutes: z.number().int().min(1).max(1440),
-  frequency: z.enum(["daily", "weekly"]),
-  startOn: z.iso.date(),
-  throughOn: z.iso.date(),
-});
-export const activitySeriesSchema = activitySeriesCreateSchema.extend({
-  timeZone: timeZoneSchema,
-  instanceCount: z.number().int().min(1).max(60),
-  createdAt: z.iso.datetime(),
-});
-export const activitySeriesCursorSchema = z.strictObject({
-  sortOrder: z.string().regex(/^[1-9][0-9]*$/),
-});
-export const activitySeriesPageSchema = z.object({
-  items: z.array(activitySeriesSchema),
-  nextCursor: z.string().nullable(),
-});
-export type ActivitySeriesCreate = z.infer<typeof activitySeriesCreateSchema>;
 export const activityStatusSchema = z.enum([
   "backlog",
   "planned",
@@ -601,8 +577,6 @@ export const activityProgressSchema = activityTransitionSchema.extend({
 
 export const activitySchema = z.object({
   id: z.uuid(),
-  seriesId: z.uuid().nullable(),
-  occursOn: z.iso.date().nullable(),
   kind: activityKindSchema,
   title: z.string(),
   description: z.string().nullable(),
@@ -821,13 +795,6 @@ export const dateRangeSchema = z.strictObject({
   through: z.iso.date(),
 });
 
-export const availabilityWindowSchema = z
-  .strictObject({
-    startMinute: z.number().int().min(0).max(1439),
-    endMinute: z.number().int().min(1).max(1440),
-  })
-  .refine((value) => value.endMinute > value.startMinute, { path: ["endMinute"] });
-
 export const availabilityRuleCreateSchema = z
   .strictObject({
     id: z.uuid(),
@@ -859,28 +826,6 @@ export const availabilityRuleSchema = availabilityRuleCreateSchema.safeExtend({
 });
 export const availabilityRuleListSchema = z.object({ items: z.array(availabilityRuleSchema) });
 
-export const availabilityExceptionWriteSchema = z
-  .strictObject({
-    version: z.number().int().positive().nullable(),
-    windows: z.array(availabilityWindowSchema).max(12),
-  })
-  .refine(
-    (value) =>
-      value.windows.every(
-        (window, index) =>
-          index === 0 || (value.windows[index - 1]?.endMinute ?? 1441) <= window.startMinute,
-      ),
-    { path: ["windows"], message: "Ordena las ventanas sin solapamientos." },
-  );
-export const availabilityExceptionSchema = z.object({
-  date: z.iso.date(),
-  windows: z.array(availabilityWindowSchema),
-  version: z.number().int().positive(),
-  updatedAt: z.iso.datetime(),
-});
-export const availabilityExceptionListSchema = z.object({
-  items: z.array(availabilityExceptionSchema),
-});
 export const availabilityCapacitySchema = z.object({
   from: z.iso.date(),
   through: z.iso.date(),
@@ -892,7 +837,6 @@ export const availabilityCapacitySchema = z.object({
 
 export type AvailabilityRuleCreate = z.infer<typeof availabilityRuleCreateSchema>;
 export type AvailabilityRuleUpdate = z.infer<typeof availabilityRuleUpdateSchema>;
-export type AvailabilityExceptionWrite = z.infer<typeof availabilityExceptionWriteSchema>;
 
 export const planPreviewSchema = z.strictObject({
   id: z.uuid(),

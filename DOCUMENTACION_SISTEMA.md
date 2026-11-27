@@ -20,7 +20,7 @@ Cuando existe una diferencia entre documentos históricos y la implementación, 
 
 ## 2. Resumen ejecutivo
 
-NotesIA es un planificador personal para estudiantes. Relaciona tareas, tiempo estimado, progreso, disponibilidad semanal, excepciones, horas ocupadas y fechas límite para producir planes de estudio realizables y evaluar el riesgo de atraso.
+NotesIA es un planificador personal para estudiantes. Relaciona tareas, tiempo estimado, progreso, disponibilidad semanal, horas ocupadas y fechas límite para producir planes de estudio realizables y evaluar el riesgo de atraso.
 
 El cálculo de disponibilidad, planificación y riesgo es determinístico. La inteligencia artificial se limita a extracción, estimación, explicación, propuesta de subtareas, onboarding y conversación asistida. Sus respuestas se validan, requieren consentimiento y no tienen autoridad para decidir permisos, conflictos, fechas, transacciones ni métricas del motor.
 
@@ -52,8 +52,8 @@ Una lista de tareas informa qué hay que hacer, pero no responde si el tiempo di
 - recuperación de contraseña y segundo factor para personal administrativo;
 - perfil, avatar, idioma, zona horaria y preferencias;
 - aceptación versionada de términos, privacidad e IA;
-- actividades, subtareas, recurrencia diaria o semanal e historial;
-- franjas de estudio, excepciones y horas ocupadas;
+- actividades, subtareas e historial;
+- franjas de estudio y horas ocupadas;
 - agenda diaria, semanal y mensual;
 - planificación determinística, edición de borradores e historial de planes;
 - planificación automática del worker para usuarios con onboarding terminado;
@@ -132,7 +132,6 @@ flowchart LR
 | RF-ACT-03 | Mantener prioridad, inicio mínimo, plazo, estimación, progreso y estado. |
 | RF-ACT-04 | Ejecutar transiciones comenzar, pausar, completar, cancelar y reabrir con historial. |
 | RF-ACT-05 | Dividir una actividad en subtareas versionadas. |
-| RF-ACT-06 | Crear series diarias o semanales de hasta 60 instancias. |
 | RF-TIME-01 | Iniciar una sola sesión de tiempo abierta por usuario y detenerla con tiempo del servidor. |
 | RF-TIME-02 | Registrar tiempo manual y consultar estadísticas en rangos de hasta 31 días. |
 
@@ -141,7 +140,6 @@ flowchart LR
 | ID | Requisito |
 |---|---|
 | RF-AVL-01 | Definir franjas semanales de estudio, incluidas ventanas que cruzan medianoche. |
-| RF-AVL-02 | Sustituir la disponibilidad de una fecha mediante excepciones. |
 | RF-CAL-01 | Registrar horas ocupadas de clase, trabajo, cita, personales, no disponibles u otras. |
 | RF-PLN-01 | Generar una vista previa determinística para un horizonte máximo de 31 días. |
 | RF-PLN-02 | Dividir trabajo en bloques según límites de sesión y máximo diario. |
@@ -265,7 +263,7 @@ flowchart TB
 | `apps/api` | Autenticación, autorización, validación, transacciones, dominio, contratos y auditoría. | Toda entrada del cliente se considera no confiable. |
 | `apps/worker` | Procesos diferidos, correo, push, planificación, riesgo, limpieza y eliminación. | Reintentos acotados; no registra payloads privados. |
 | `packages/contracts` | DTO, esquemas Zod, errores y paginación. | No contiene filas ORM ni secretos. |
-| `packages/domain` | Lógica pura de disponibilidad, planificación, recurrencia, riesgo, tiempo y mensajes push. | Sin IO ni dependencia de proveedor. |
+| `packages/domain` | Lógica pura de disponibilidad, planificación, riesgo, tiempo y mensajes push. | Sin IO ni dependencia de proveedor. |
 | `packages/db` | Repositorios, transacciones, cifrado, migraciones y PostgreSQL. | Consultas personales siempre acotadas por usuario. |
 | `packages/config` | Lectura y validación de configuración. | Falla temprano ante configuración inválida. |
 | `packages/observability` | trazas, métricas, logs y alertas operativas. | Solo campos permitidos; sin PII ni cuerpos. |
@@ -318,13 +316,11 @@ erDiagram
     USUARIO ||--|| PREFERENCIAS_USUARIO : configura
     USUARIO ||--o{ ROL_USUARIO : posee
     USUARIO ||--o{ ACTIVIDAD : gestiona
-    SERIE_ACTIVIDAD ||--o{ ACTIVIDAD : genera
     ACTIVIDAD ||--o{ SUBTAREA : contiene
     ACTIVIDAD ||--o{ HISTORIAL_ACTIVIDAD : registra
     ACTIVIDAD ||--o{ REGISTRO_TIEMPO : mide
     USUARIO ||--o{ EVENTO_CALENDARIO : bloquea
     USUARIO ||--o{ REGLA_DISPONIBILIDAD : define
-    USUARIO ||--o{ EXCEPCION_DISPONIBILIDAD : modifica
     USUARIO ||--o{ PLAN : posee
     PLAN ||--o{ BLOQUE_PLAN : contiene
     ACTIVIDAD ||--o{ BLOQUE_PLAN : distribuye
@@ -363,12 +359,10 @@ stateDiagram-v2
 - El progreso está entre 0 y 100; completar fija 100 y `completedAt`.
 - Solo puede existir una sesión de tiempo abierta por usuario.
 - El tiempo real se deriva de registros cerrados; su duración la genera PostgreSQL.
-- Las excepciones sustituyen las reglas semanales para una fecha.
 - Las horas ocupadas y bloques bloqueados restan capacidad.
 - Un bloque debe caber en disponibilidad, no solaparse, respetar el plazo y no exceder el trabajo restante.
 - Solo existe un plan activo por usuario.
 - El mismo conjunto de entradas y versión del algoritmo produce el mismo resultado.
-- La recurrencia soporta frecuencia diaria o semanal, máximo 366 días de rango y 60 ocurrencias.
 - Consentimientos y auditoría son registros históricos; no se sobrescriben como estado mutable.
 
 ## 11. Motor de planificación y riesgo
@@ -378,7 +372,7 @@ stateDiagram-v2
 - actividades pendientes y su fecha de creación;
 - prioridad, plazo e inicio mínimo;
 - estimación, progreso y tiempo registrado;
-- reglas y excepciones de disponibilidad;
+- reglas de disponibilidad;
 - horas ocupadas y bloques bloqueados;
 - zona horaria;
 - duración mínima/máxima y máximo diario;
@@ -466,8 +460,7 @@ Esta conducta está implementada en `apps/worker/src/auto-planner.ts`, pero cont
 | CU-03 | Estudiante | Completar onboarding | Perfil configurado, horario guardado y planificación habilitada. |
 | CU-04 | Estudiante | Gestionar actividad | Actividad versionada e historial de transiciones. |
 | CU-05 | Estudiante | Gestionar subtareas | Desglose versionado ligado a la actividad. |
-| CU-06 | Estudiante | Crear recurrencia | Serie y sus instancias diarias o semanales. |
-| CU-07 | Estudiante | Configurar horario | Capacidad semanal y excepciones por fecha. |
+| CU-07 | Estudiante | Configurar horario | Capacidad semanal. |
 | CU-08 | Estudiante | Registrar hora ocupada | Intervalo que el planificador descuenta. |
 | CU-09 | Estudiante | Generar y aplicar plan | Plan validado, activo y con historial. |
 | CU-10 | Estudiante | Registrar tiempo | Sesión o entrada manual asociada a actividad. |
@@ -571,10 +564,9 @@ Ejemplo:
 | Auth | sesión, registro, login, logout, verificación, recuperación y TOTP bajo `/auth/*` |
 | Perfil | `GET /me`, `PATCH /me/profile`, onboarding y preferencias |
 | Actividades | CRUD, resumen, historial, progreso y transiciones bajo `/activities` |
-| Series | lista, detalle y creación en `/activity-series` |
 | Subtareas | lista, alta, detalle, edición, archivo y restauración bajo la actividad |
 | Horas ocupadas | CRUD, archivo y restauración en `/calendar-events` |
-| Disponibilidad | reglas, excepciones y capacidad en `/availability-*` |
+| Disponibilidad | reglas y capacidad en `/availability-*` |
 | Planes | preview, plan activo, historial, detalle, bloques, apply y reject |
 | Riesgo | `GET /risk-assessments` |
 | Tiempo | lista, sesión activa, start, stop, manual y estadísticas |
@@ -614,8 +606,8 @@ Las rutas de auth, admin, IA, consentimiento, exportación y eliminación tienen
 |---|---|
 | Auth | `usuarios`, `cuentas`, `almacen_seguro`, `segundos_factores`, `roles_usuario`, correos cifrados de verificación/recuperación |
 | Perfil | `perfiles_usuario`, `preferencias_usuario`, `preferencias_avisos` |
-| Trabajo | `series_actividades`, `actividades`, `subtareas`, `historial_actividades`, `registros_tiempo` |
-| Horario | `eventos_calendario`, `reglas_disponibilidad`, `excepciones_disponibilidad`, `ventanas_excepcion` |
+| Trabajo | `actividades`, `subtareas`, `historial_actividades`, `registros_tiempo` |
+| Horario | `eventos_calendario`, `reglas_disponibilidad` |
 | Planificación | `revisiones_planificacion`, `planes`, `bloques_plan`, `trabajo_no_asignado`, `riesgos_plan`, `riesgos_actuales`, `planificacion_automatica` |
 | IA | `proveedores_ia`, `rutas_ia`, `uso_ia`, `transiciones_ia`, `sin_respuesta_ia`, `sesiones_asistente`, `sugerencias_asistente` |
 | Avisos | `bandeja_salida`, `notificaciones`, `dispositivos_push`, `envios_push`, `anuncios` |
@@ -635,7 +627,7 @@ Las rutas de auth, admin, IA, consentimiento, exportación y eliminación tienen
 - actividad, evento, regla y perfil con versión positiva;
 - credenciales, push y tokens cifrados antes de persistir.
 
-Las 69 migraciones de `packages/db/migrations` son la fuente de verdad evolutiva. `database/schema.sql` es un DDL histórico incompleto y no representa por sí solo el estado actual.
+Las 70 migraciones de `packages/db/migrations` son la fuente de verdad evolutiva. `database/schema.sql` es un DDL histórico incompleto y no representa por sí solo el estado actual.
 
 ## 15. Offline y sincronización móvil
 
@@ -832,7 +824,7 @@ El script `./iniciar-notesia-local.sh` prepara la ejecución local coordinada. M
 
 | Nivel | Cobertura esperada |
 |---|---|
-| Unitarias | disponibilidad, tiempo, recurrencia, planificación, riesgo, mensajes push, configuración y validadores |
+| Unitarias | disponibilidad, tiempo, planificación, riesgo, mensajes push, configuración y validadores |
 | Integración PostgreSQL | repositorios, transacciones, outbox, idempotencia, auth, planes, riesgo, notificaciones, IA y acceso cruzado |
 | Componentes móvil | formularios, loading, vacío, error, offline, navegación, accesibilidad y conflictos |
 | Componentes admin | permisos, formularios, claves write-only, confirmaciones, filtros y paginación |

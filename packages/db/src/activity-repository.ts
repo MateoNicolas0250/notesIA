@@ -16,7 +16,6 @@ type ActivityFields = {
 type ListOptions = {
   archived: boolean;
   cursor: bigint | null;
-  seriesId?: string;
   status?: "backlog" | "planned" | "in_progress" | "completed" | "cancelled";
   dayBounds?: { startsAt: Date; endsAt: Date };
 };
@@ -62,7 +61,6 @@ export function createActivityRepository(pool: Pool) {
             isNull(activities.deletedAt),
             options.archived ? isNotNull(activities.archivedAt) : isNull(activities.archivedAt),
             options.status ? eq(activities.status, options.status) : undefined,
-            options.seriesId ? eq(activities.seriesId, options.seriesId) : undefined,
             options.cursor ? lt(activities.sortOrder, options.cursor) : undefined,
             options.dayBounds ? gte(activities.deadlineAt, options.dayBounds.startsAt) : undefined,
             options.dayBounds ? lt(activities.deadlineAt, options.dayBounds.endsAt) : undefined,

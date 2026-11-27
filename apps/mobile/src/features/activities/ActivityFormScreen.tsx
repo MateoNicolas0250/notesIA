@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { type Activity, activityCreateSchema, type Profile } from "@notesia/contracts";
-import { localDateTimeToUtc, todayInTimeZone, utcToLocalDateTime } from "@notesia/domain";
+import { localDateTimeToUtc, utcToLocalDateTime } from "@notesia/domain";
 import { useNetInfo } from "@react-native-community/netinfo";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -12,7 +12,6 @@ import { ActivityIndicator, HelperText, IconButton, Text, useTheme } from "react
 import { v4 as uuidv4 } from "uuid";
 import { z } from "zod";
 import { createActivity, getActivity, updateActivity } from "@/core/api/activities";
-import { createActivitySeries } from "@/core/api/activity-series";
 import { OfflineQueuedError } from "@/core/api/api-error";
 import { getProfile } from "@/core/api/profile";
 import { createSubtask } from "@/core/api/subtasks";
@@ -21,13 +20,7 @@ import type { RootStackParamList } from "@/navigation/types";
 import { kindChoices } from "@/shared/activity-kinds";
 import { taskInfo } from "@/shared/concepts";
 import { userMessage } from "@/shared/errors";
-import {
-  DateField,
-  DateTimeField,
-  DurationField,
-  FormSection,
-  LabeledField,
-} from "@/shared/fields";
+import { DateTimeField, DurationField, FormSection, LabeledField } from "@/shared/fields";
 import { Button, TextInput } from "@/shared/paper";
 import { ScreenLayout } from "@/shared/ScreenLayout";
 import { Tabs } from "@/shared/Tabs";
@@ -207,9 +200,6 @@ function ActivityForm({
   });
   const selectedKind = watch("kind");
   const selectedPriority = watch("priority");
-  // Solo al crear: repetir la tarea cada día o cada semana hasta una fecha.
-  const [repeat, setRepeat] = useState<"none" | "daily" | "weekly">("none");
-  const [repeatUntil, setRepeatUntil] = useState("");
   // Pasos al crear la tarea: se guardan como subtareas justo después de crearla.
   const [steps, setSteps] = useState<{ id: string; title: string }[]>([]);
   const [stepDraft, setStepDraft] = useState("");
@@ -221,27 +211,6 @@ function ActivityForm({
   };
   const save = useMutation({
     mutationFn: async (values: FormValues) => {
-      if (!activity && repeat !== "none") {
-        const startOn =
-          values.deadlineLocal.slice(0, 10) ||
-          todayInTimeZone(new Date().toISOString(), profile.timeZone);
-        if (!repeatUntil) throw new Error("Elige hasta qué día se repite.");
-        if (repeatUntil < startOn)
-          throw new Error("La fecha «Hasta» debe ser igual o posterior al primer día.");
-        await createActivitySeries({
-          id: newId,
-          // Un examen no se repite: la serie se crea como actividad académica.
-          kind: values.kind === "exam" ? "academic_task" : values.kind,
-          title: values.title.trim(),
-          description: values.description.trim() || null,
-          priority: values.priority,
-          estimatedMinutes: Math.min(1440, Number(values.estimatedMinutes) || 60),
-          frequency: repeat,
-          startOn,
-          throughOn: repeatUntil,
-        });
-        return null;
-      }
       const fields = {
         kind: values.kind,
         title: values.title.trim(),
@@ -413,7 +382,7 @@ function ActivityForm({
           Sin conexión: la tarea se guarda en tu teléfono y se envía cuando vuelva el internet.
         </Text>
       )}
-      {!activity && repeat === "none" && (
+      {!activity && (
         <FormSection
           title="Subtareas (opcional)"
           hint="Divide la tarea en pasos más chicos. Después los marcas a medida que avanzas."
@@ -453,25 +422,6 @@ function ActivityForm({
                 onPress={addStep}
               />
             </View>
-          )}
-        </FormSection>
-      )}
-      {!activity && (
-        <FormSection
-          title="Repetir"
-          hint="Crea una copia para cada día o semana hasta la fecha elegida."
-        >
-          <Tabs
-            value={repeat}
-            onValueChange={setRepeat}
-            buttons={[
-              { value: "none", label: "No" },
-              { value: "daily", label: "Cada día" },
-              { value: "weekly", label: "Cada semana" },
-            ]}
-          />
-          {repeat !== "none" && (
-            <DateField label="Hasta" value={repeatUntil} onChange={setRepeatUntil} />
           )}
         </FormSection>
       )}

@@ -1,8 +1,5 @@
 import {
   availabilityCapacitySchema,
-  availabilityExceptionListSchema,
-  availabilityExceptionSchema,
-  availabilityExceptionWriteSchema,
   availabilityRuleCreateSchema,
   availabilityRuleListSchema,
   availabilityRuleSchema,
@@ -48,15 +45,6 @@ function toRule(row: NonNullable<Awaited<ReturnType<AvailabilityRepository["getR
   return availabilityRuleSchema.parse({
     ...row,
     archivedAt: row.archivedAt?.toISOString() ?? null,
-    updatedAt: row.updatedAt.toISOString(),
-  });
-}
-
-function toException(
-  row: NonNullable<Awaited<ReturnType<AvailabilityRepository["getException"]>>>,
-) {
-  return availabilityExceptionSchema.parse({
-    ...row,
     updatedAt: row.updatedAt.toISOString(),
   });
 }
@@ -126,38 +114,6 @@ export function registerAvailabilityRoutes(app: Hono, dependencies: Dependencies
     });
   }
 
-  app.get("/v1/availability-exceptions", async (c) => {
-    const session = await dependencies.getSession(c.req.raw.headers);
-    if (!session) return error(401, "AUTH_REQUIRED", "Inicia sesión para continuar.");
-    const dates = range(c.req.query());
-    if (!dates) return error(422, "VALIDATION_FAILED", "Rango inválido; máximo 31 días.");
-    const items = await dependencies.availability.listExceptions(
-      session.user.id,
-      dates.from,
-      dates.through,
-    );
-    return c.json(availabilityExceptionListSchema.parse({ items: items.map(toException) }));
-  });
-
-  app.put("/v1/availability-exceptions/:date", async (c) => {
-    const session = await dependencies.getSession(c.req.raw.headers);
-    if (!session) return error(401, "AUTH_REQUIRED", "Inicia sesión para continuar.");
-    const date = c.req.param("date");
-    if (!z.iso.date().safeParse(date).success)
-      return error(422, "VALIDATION_FAILED", "Fecha inválida.");
-    const parsed = availabilityExceptionWriteSchema.safeParse(await readBody(c.req.raw));
-    if (!parsed.success) return error(422, "VALIDATION_FAILED", "Excepción inválida.");
-    const row = await dependencies.availability.replaceException(
-      session.user.id,
-      date,
-      parsed.data.version,
-      parsed.data.windows,
-    );
-    if (!row)
-      return error(409, "VERSION_CONFLICT", "La excepción cambió. Actualízala antes de continuar.");
-    return c.json(toException(row), parsed.data.version === null ? 201 : 200);
-  });
-
   app.get("/v1/availability/capacity", async (c) => {
     const session = await dependencies.getSession(c.req.raw.headers);
     if (!session) return error(401, "AUTH_REQUIRED", "Inicia sesión para continuar.");
@@ -167,13 +123,8 @@ export function registerAvailabilityRoutes(app: Hono, dependencies: Dependencies
     if (!profile) return error(404, "NOT_FOUND", "Perfil no disponible.");
     const start = localDayBounds(dates.from, profile.timeZone).startsAt;
     const end = localDayBounds(dates.through, profile.timeZone).startsAt;
-    const [rules, exceptions, events] = await Promise.all([
+    const [rules, events] = await Promise.all([
       dependencies.availability.listRules(session.user.id),
-      dependencies.availability.listExceptions(
-        session.user.id,
-        shiftLocalDate(dates.from, -1),
-        dates.through,
-      ),
       dependencies.events.listInRange(session.user.id, {
         startsAt: new Date(start),
         endsAt: new Date(end),
@@ -183,7 +134,6 @@ export function registerAvailabilityRoutes(app: Hono, dependencies: Dependencies
       ...dates,
       timeZone: profile.timeZone,
       rules: rules.filter((rule) => !rule.archivedAt),
-      exceptions,
       blocked: events.map((event) => ({
         startsAt: event.startsAt.toISOString(),
         endsAt: event.endsAt.toISOString(),

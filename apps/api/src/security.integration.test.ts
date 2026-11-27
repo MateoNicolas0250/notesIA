@@ -73,9 +73,6 @@ const privateRoutes: Route[] = [
   ...["archive", "restore", "complete", "reopen", "cancel"].map((action) =>
     route("POST", `/v1/activities/${id}/${action}`),
   ),
-  route("GET", "/v1/activity-series"),
-  route("GET", `/v1/activity-series/${id}`),
-  route("POST", "/v1/activity-series"),
   route("GET", `/v1/activities/${id}/subtasks`),
   route("POST", `/v1/activities/${id}/subtasks`),
   route("GET", `/v1/activities/${id}/subtasks/${otherId}`),
@@ -94,8 +91,6 @@ const privateRoutes: Route[] = [
   ...["archive", "restore"].map((action) =>
     route("POST", `/v1/availability-rules/${id}/${action}`),
   ),
-  route("GET", "/v1/availability-exceptions?from=2026-10-05&through=2026-10-12"),
-  route("PUT", `/v1/availability-exceptions/${date}`),
   route("GET", "/v1/availability/capacity?from=2026-10-05&through=2026-10-12"),
   route("POST", "/v1/plans/preview"),
   route("GET", "/v1/risk-assessments?from=2026-10-05&through=2026-10-12"),
@@ -115,6 +110,15 @@ const privateRoutes: Route[] = [
   route("POST", `/v1/notifications/${id}/read`),
   ...Object.keys(aiCases).map((useCase) => route("POST", `/v1/ai/${useCase}/suggestions`)),
   ...adminRoutes,
+];
+
+// Tareas repetidas y «Un día diferente»: sus rutas se retiraron.
+const retiredRoutes: Route[] = [
+  route("GET", "/v1/activity-series"),
+  route("GET", `/v1/activity-series/${id}`),
+  route("POST", "/v1/activity-series"),
+  route("GET", "/v1/availability-exceptions?from=2026-10-05&through=2026-10-12"),
+  route("PUT", `/v1/availability-exceptions/${date}`),
 ];
 
 let processHandle: ReturnType<typeof Bun.spawn> | null = null;
@@ -277,6 +281,14 @@ test("every private route rejects a request without a session", async () => {
   }
   const publicDocuments = await fetch(`${baseUrl}/v1/privacy/documents`);
   expect(publicDocuments.status).toBe(200);
+});
+
+test("retired routes no longer exist, with or without a session", async () => {
+  for (const item of retiredRoutes)
+    for (const sessionCookie of [undefined, cookie]) {
+      const result = await request(item, sessionCookie);
+      expect([item.method, item.path, result.status]).toEqual([item.method, item.path, 404]);
+    }
 });
 
 test("a student session cannot call administrative routes", async () => {

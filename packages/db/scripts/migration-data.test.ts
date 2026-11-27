@@ -3,14 +3,26 @@
 //   bun run db:test:migration-data:local
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { Client } from "pg";
-import { type MigrationDataCase, migrationDataCases, type Snapshot } from "./migration-data-cases";
+import { Client, Pool } from "pg";
+import { createApp } from "../../../apps/api/src/app";
+import { calendarEventUpdateSchema } from "../../contracts/src/index";
+import { calculateAvailability } from "../../domain/src/availability";
+import { localDayBounds, shiftLocalDate } from "../../domain/src/time";
+import { createCalendarEventRepository } from "../src/calendar-event-repository";
+import { createProfileRepository } from "../src/profile-repository";
+import {
+  BUSY_DAY_TITLE,
+  type MigrationDataCase,
+  migrationDataCases,
+  type Snapshot,
+} from "./migration-data-cases";
 import { applyPendingMigrations, readAppliedMigrations, withTemporaryDatabase } from "./migrations";
 
 const BASELINE = "0066_cursor_descanso_racha.sql";
 const DROP_VERIFICATIONS = "0067_quitar_verificaciones.sql";
 const UNIFY_AUDIT = "0068_unir_auditoria.sql";
 const DROP_STREAK = "0069_quitar_racha.sql";
+const DROP_EXTRAS = "0070_quitar_dias_diferentes_y_series.sql";
 const OLD_AUDIT_TABLES = ["dominio.auditoria_admin", "dominio.auditoria_eliminaciones"];
 const TIMEOUT_MS = 60_000;
 const REFUSAL_0067 = "0067 refused: autenticacion.verificaciones has unexpired rows";
@@ -325,9 +337,17 @@ test(
     withSeededBaseline(async (db) => {
       const surviving = await snapshot(db);
       removeDeclared(surviving, droppedItems());
-      const before = await sequencePositions(db, surviving);
+      const expected = await sequencePositions(db, surviving);
       await migrate(db);
-      expect(await sequencePositions(db, surviving)).toEqual(before);
+      for (const { sequenceAdvances = {} } of migrationDataCases)
+        for (const [column, rows] of Object.entries(sequenceAdvances)) {
+          const position = expected[column] as { last_value: string };
+          expected[column] = {
+            ...position,
+            last_value: String(Number(position.last_value) + rows),
+          };
+        }
+      expect(await sequencePositions(db, surviving)).toEqual(expected);
     }),
   TIMEOUT_MS,
 );
@@ -714,6 +734,310 @@ test(
       await db.query(rollbackSql(DROP_STREAK));
       expect(await streakSchemaState(db)).toEqual(original);
       expect((await readAppliedMigrations(db)).has(DROP_STREAK)).toBe(false);
+    }),
+  TIMEOUT_MS,
+);
+
+const REFUSAL_0070 =
+  "0070 refused: future days with their own hours would be discarded (see docs/LOCAL_DEVELOPMENT.md):";
+
+/** Un día con horas propias, como lo guardaba la app antes de 0070. */
+async function insertDayWithHours(
+  client: Client,
+  day: string,
+  windows: Array<[number, number]>,
+  userId = SEEDED_USER,
+) {
+  await client.query(
+    "insert into dominio.excepciones_disponibilidad (usuario_id, fecha) values ($1, $2)",
+    [userId, day],
+  );
+  for (const [position, [start, end]] of windows.entries())
+    await client.query(
+      `insert into dominio.ventanas_excepcion
+         (usuario_id, fecha, posicion, minuto_inicio, minuto_fin) values ($1, $2, $3, $4, $5)`,
+      [userId, day, position, start, end],
+    );
+}
+
+test(
+  "0070 nombra cada día futuro con horas propias, hoy incluido, y no cambia nada",
+  () =>
+    withSeededBaseline(async (db) => {
+      const local = await db.query<{ today: string }>(
+        "select (now() at time zone 'America/Bogota')::date::text as today",
+      );
+      const today = local.rows[0]?.today as string;
+      await insertDayWithHours(db, "2099-03-02", [
+        [600, 720],
+        [900, 1440],
+      ]);
+      await insertDayWithHours(db, today, [[480, 570]]);
+      const before = await snapshot(db);
+      const outcome = await migrate(db).then(
+        () => "migrated",
+        (error: Error) => error.message,
+      );
+      expect(outcome).toBe(
+        `${REFUSAL_0070} user ${SEEDED_USER} on ${today} (08:00-09:30); ` +
+          `user ${SEEDED_USER} on 2099-03-02 (10:00-12:00, 15:00-24:00)`,
+      );
+      expect(await snapshot(db)).toEqual(before);
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0070 espera a quien esté guardando un día con horas y no lo descarta",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_STREAK);
+      const outcome = await migrateDuringWrite(db, DROP_EXTRAS, (writer) =>
+        insertDayWithHours(writer, "2099-03-02", [[600, 720]]),
+      );
+      expect(outcome).toBe(`${REFUSAL_0070} user ${SEEDED_USER} on 2099-03-02 (10:00-12:00)`);
+    }),
+  TIMEOUT_MS,
+);
+
+/** Conexión como la aplicación a la base temporal, para usar sus repositorios. */
+async function withApplicationPool(db: Client, run: (pool: Pool) => Promise<void>) {
+  const current = await db.query<{ database: string }>("select current_database() as database");
+  const pool = new Pool({
+    host: "127.0.0.1",
+    port: 5432,
+    user: "postgres",
+    database: current.rows[0]?.database,
+    options: "-c role=notesia_app",
+  });
+  try {
+    await run(pool);
+  } finally {
+    await pool.end();
+  }
+}
+
+async function busyDayOf(db: Client, userId: string) {
+  const found = await db.query<{ id: string }>(
+    "select id from dominio.eventos_calendario where usuario_id = $1 and titulo = $2",
+    [userId, BUSY_DAY_TITLE],
+  );
+  return found.rows[0]?.id ?? "missing";
+}
+
+test(
+  "una hora ocupada creada por 0070 es igual a la que crea la aplicación",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db);
+      await withApplicationPool(db, async (pool) => {
+        const events = createCalendarEventRepository(pool);
+        const migrated = await events.get(SEEDED_USER, await busyDayOf(db, SEEDED_USER));
+        if (!migrated) throw new Error("0070 did not create the busy day");
+        const created = await events.create(SEEDED_USER, crypto.randomUUID(), {
+          kind: migrated.kind,
+          title: migrated.title,
+          description: migrated.description,
+          startsAt: migrated.startsAt,
+          endsAt: migrated.endsAt,
+          timeZone: migrated.timeZone,
+        });
+        if (created.kind !== "created") throw new Error("The application did not create it");
+        const generated = { id: null, sortOrder: null, createdAt: null, updatedAt: null };
+        expect({ ...migrated, ...generated }).toEqual({ ...created.row, ...generated });
+      });
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "una hora ocupada creada por 0070 se ve en su día, se edita y se borra por la API",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db);
+      const id = await busyDayOf(db, SEEDED_USER);
+      await withApplicationPool(db, async (pool) => {
+        const app = createApp(async () => {}, undefined, undefined, undefined, undefined, {
+          getSession: async () => ({ user: { id: SEEDED_USER, email: "estudiante@example.test" } }),
+          events: createCalendarEventRepository(pool),
+          profiles: createProfileRepository(pool),
+        });
+        const json = { "content-type": "application/json" };
+        const listed = await app.request("/v1/calendar-events?on=2099-03-03");
+        const { items } = (await listed.json()) as { items: Array<Record<string, unknown>> };
+        const event = items[0] ?? {};
+        const changes = calendarEventUpdateSchema.parse({
+          kind: event.kind,
+          title: "Día libre",
+          description: event.description,
+          startsAt: event.startsAt,
+          endsAt: event.endsAt,
+          timeZone: event.timeZone,
+          version: event.version,
+          mutationId: crypto.randomUUID(),
+        });
+        const edited = await app.request(`/v1/calendar-events/${id}`, {
+          method: "PATCH",
+          headers: json,
+          body: JSON.stringify(changes),
+        });
+        const removed = await app.request(`/v1/calendar-events/${id}`, {
+          method: "DELETE",
+          headers: json,
+          body: JSON.stringify({ version: 2, mutationId: crypto.randomUUID() }),
+        });
+        expect({
+          listed: items.map((item) => item.id),
+          edited: edited.status,
+          removed: removed.status,
+        }).toEqual({ listed: [id], edited: 200, removed: 204 });
+      });
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "la planificación sigue sin programar estudio en un día que 0070 pasó a hora ocupada",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db);
+      await withApplicationPool(db, async (pool) => {
+        const blocked = await createCalendarEventRepository(pool).listInRange(SEEDED_USER, {
+          startsAt: new Date("2099-03-02T00:00:00Z"),
+          endsAt: new Date("2099-03-06T00:00:00Z"),
+        });
+        const capacity = calculateAvailability({
+          from: "2099-03-02",
+          through: "2099-03-05",
+          timeZone: "America/Bogota",
+          rules: [1, 2, 3, 4, 5, 6, 7].map((weekday) => ({
+            weekday,
+            startMinute: 0,
+            endMinute: 1440,
+          })),
+          blocked: blocked.map((event) => ({
+            startsAt: event.startsAt.toISOString(),
+            endsAt: event.endsAt.toISOString(),
+          })),
+        });
+        expect(capacity.daily.map((day) => day.availableMinutes)).toEqual([1440, 0, 1440]);
+      });
+    }),
+  TIMEOUT_MS,
+);
+
+/** Cambios de hora en medianoche y durante el día, y una zona con minutos. */
+const ZONE_DAYS: Array<{ zone: string; days: string[] }> = [
+  // Medianoche inexistente, final en una medianoche repetida y comienzo en ella.
+  { zone: "America/Havana", days: ["2099-03-08", "2099-10-31", "2099-11-01"] },
+  // Días de 23 y 25 horas.
+  { zone: "America/New_York", days: ["2099-03-08", "2099-11-01"] },
+  { zone: "Asia/Kathmandu", days: ["2099-05-05"] },
+];
+
+test(
+  "0070 cubre el día local completo, igual que la agenda, aunque cambie la hora",
+  () =>
+    withSeededBaseline(async (db) => {
+      const users = ZONE_DAYS.map(() => crypto.randomUUID());
+      for (const [index, { zone, days }] of ZONE_DAYS.entries()) {
+        await db.query(
+          `insert into autenticacion.usuarios (id, nombre, correo, correo_verificado)
+           values ($1, 'Zona Sintética', $2, true)`,
+          [users[index], `zone-${index}@example.test`],
+        );
+        await db.query(
+          "update dominio.perfiles_usuario set zona_horaria = $2 where usuario_id = $1",
+          [users[index], zone],
+        );
+        for (const day of days) await insertDayWithHours(db, day, [], users[index]);
+      }
+      await migrate(db);
+      for (const [index, { zone, days }] of ZONE_DAYS.entries()) {
+        const rows = await db.query<{ starts: Date; ends: Date }>(
+          `select inicia_en as starts, termina_en as ends from dominio.eventos_calendario
+           where usuario_id = $1 order by inicia_en`,
+          [users[index]],
+        );
+        expect({
+          zone,
+          busy: rows.rows.map((row) => [row.starts.toISOString(), row.ends.toISOString()]),
+        }).toEqual({
+          zone,
+          busy: days.map((day) => {
+            const { startsAt } = localDayBounds(day, zone);
+            const { startsAt: endsAt } = localDayBounds(shiftLocalDate(day, 1), zone);
+            return [startsAt, endsAt];
+          }),
+        });
+      }
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0070 quita solo los disparadores de las tablas que retira y deja 44 tablas",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_STREAK);
+      const before = await databaseRoutines(db);
+      await migrate(db, DROP_EXTRAS);
+      const after = await databaseRoutines(db);
+      expect({
+        removed: before.filter((name) => !after.includes(name)),
+        added: after.filter((name) => !before.includes(name)),
+      }).toEqual({
+        removed: [
+          "trigger excepciones_revision_planificacion on dominio.excepciones_disponibilidad",
+          "trigger ventanas_revision_planificacion on dominio.ventanas_excepcion",
+        ],
+        added: [],
+      });
+      expect((await columnsByTable(db)).size).toBe(44);
+    }),
+  TIMEOUT_MS,
+);
+
+/** Todo lo que debe recuperar la reversión de 0070. */
+async function extrasSchemaState(db: Client) {
+  const tables = [];
+  for (const table of [
+    "dominio.series_actividades",
+    "dominio.actividades",
+    "dominio.excepciones_disponibilidad",
+    "dominio.ventanas_excepcion",
+  ])
+    tables.push(await tableStructure(db, table));
+  const identity = await db.query(
+    `select a.attidentity as identity,
+       pg_get_serial_sequence('dominio.series_actividades', 'orden') as sequence
+     from pg_attribute a
+     where a.attrelid = to_regclass('dominio.series_actividades') and a.attname = 'orden'`,
+  );
+  const sequence = await db.query(
+    `select relacl::text as grants from pg_class
+     where oid = to_regclass('dominio.series_actividades_orden_seq')`,
+  );
+  return {
+    tables,
+    identity: identity.rows[0],
+    sequence: sequence.rows[0],
+    routines: await databaseRoutines(db),
+  };
+}
+
+test(
+  "la reversión de 0070 recupera tablas, columnas, restricciones, índices, permisos y disparadores",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_STREAK);
+      const original = await extrasSchemaState(db);
+      await migrate(db, DROP_EXTRAS);
+      await db.query(rollbackSql(DROP_EXTRAS));
+      expect(await extrasSchemaState(db)).toEqual(original);
+      expect((await readAppliedMigrations(db)).has(DROP_EXTRAS)).toBe(false);
+      // Las horas ocupadas creadas se quedan: borrarlas devolvería estudio a esos días.
+      expect(await busyDayOf(db, SEEDED_USER)).not.toBe("missing");
     }),
   TIMEOUT_MS,
 );

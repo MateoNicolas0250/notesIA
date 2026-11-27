@@ -153,12 +153,13 @@ insert into dominio.reglas_disponibilidad
   (id, usuario_id, dia_semana, minuto_inicio, minuto_fin, archivado_en) values
   ('b6000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-000000000001', 2, 600, 660,
    '2026-01-03T00:00:00Z');
--- Un día futuro con una ventana (parcial) y otro totalmente bloqueado (sin ventanas).
+-- Un día pasado con una ventana (parcial) y un día futuro sin horas (sin ventanas). Un día
+-- futuro con ventanas detendría 0070, así que solo lo añade su prueba de rechazo.
 insert into dominio.excepciones_disponibilidad (usuario_id, fecha, version) values
-  ('a0000000-0000-4000-8000-000000000001', '2099-03-02', 2),
+  ('a0000000-0000-4000-8000-000000000001', '2026-01-12', 2),
   ('a0000000-0000-4000-8000-000000000001', '2099-03-03', 1);
 insert into dominio.ventanas_excepcion (usuario_id, fecha, posicion, minuto_inicio, minuto_fin) values
-  ('a0000000-0000-4000-8000-000000000001', '2099-03-02', 0, 600, 720);
+  ('a0000000-0000-4000-8000-000000000001', '2026-01-12', 0, 600, 720);
 
 -- 0001 plan reemplazado, 0002 plan activo basado en él.
 insert into dominio.planes

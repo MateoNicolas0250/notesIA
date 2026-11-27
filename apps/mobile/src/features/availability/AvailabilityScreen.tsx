@@ -1,19 +1,16 @@
 import type { availabilityRuleSchema, preferencesSchema } from "@notesia/contracts";
-import { shiftLocalDate } from "@notesia/domain";
 import { useNetInfo } from "@react-native-community/netinfo";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { StyleSheet, View } from "react-native";
-import { ActivityIndicator, Divider, IconButton, Text, useTheme } from "react-native-paper";
+import { ActivityIndicator, Divider, Text, useTheme } from "react-native-paper";
 import { v4 as uuidv4 } from "uuid";
 import type { z } from "zod";
 import {
   createAvailabilityRule,
-  listAvailabilityExceptions,
   listAvailabilityRules,
-  replaceAvailabilityException,
   setAvailabilityRuleArchived,
   updateAvailabilityRule,
 } from "@/core/api/availability";
@@ -23,17 +20,16 @@ import { BusyTimeList } from "@/features/calendar/BusyTimeList";
 import type { RootStackParamList } from "@/navigation/types";
 import { studyHoursInfo } from "@/shared/concepts";
 import { userMessage } from "@/shared/errors";
-import { DateField, FormSection, TimeField } from "@/shared/fields";
+import { FormSection } from "@/shared/fields";
 import { Button } from "@/shared/paper";
 import { ScreenLayout } from "@/shared/ScreenLayout";
 import { Tabs } from "@/shared/Tabs";
-import { clockToMinute, minuteToClock } from "./time";
+import { minuteToClock } from "./time";
 import {
   closestDaily,
   dailyChoices,
   type HourSlot,
   toMinutes,
-  twoHoursAfter,
   WeeklyHoursEditor,
   weekdays,
 } from "./WeeklyHours";
@@ -42,7 +38,6 @@ type Rule = z.infer<typeof availabilityRuleSchema>;
 type Preferences = z.infer<typeof preferencesSchema>;
 /** Un tramo del borrador; `rule` es el horario guardado del que viene, si existe. */
 type Slot = HourSlot & { rule?: Rule };
-type Window = { key: string; start: string; end: string };
 
 export function AvailabilityScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -141,27 +136,6 @@ function ScheduleForm({
     ),
   );
   const [daily, setDaily] = useState<string>(closestDaily(preferences.maxDailyMinutes));
-  const [exceptionDate, setExceptionDate] = useState("");
-  // null: la excepción no se tocó y no se guarda.
-  const [exceptionWindows, setExceptionWindows] = useState<Window[] | null>(null);
-  const existing = useQuery({
-    queryKey: ["availability-exception", exceptionDate],
-    queryFn: () => listAvailabilityExceptions(exceptionDate, shiftLocalDate(exceptionDate, 1)),
-    enabled: exceptionDate !== "",
-    retry: false,
-  });
-  const currentException = existing.data?.items[0];
-  useEffect(() => {
-    if (!existing.data) return;
-    setExceptionWindows(
-      (existing.data.items[0]?.windows ?? []).map((window) => ({
-        key: uuidv4(),
-        start: minuteToClock(window.startMinute),
-        end: minuteToClock(window.endMinute),
-      })),
-    );
-  }, [existing.data]);
-
   const updateDay = (weekday: number, change: (slots: Slot[]) => Slot[]) =>
     setDays((current) =>
       current.map((slots, index) => (index === weekday ? change(slots) : slots)),
@@ -209,20 +183,6 @@ function ScheduleForm({
         });
         queryClient.setQueryData(["preferences"], updated);
       }
-
-      if (exceptionDate && exceptionWindows) {
-        const windows = exceptionWindows.map((window) => ({
-          startMinute: clockToMinute(window.start),
-          endMinute: clockToMinute(window.end),
-        }));
-        if (windows.some((window) => window.endMinute <= window.startMinute))
-          throw new Error("En el día especial, cada intervalo debe terminar después de iniciar.");
-        const updated = await replaceAvailabilityException(exceptionDate, {
-          version: currentException?.version ?? null,
-          windows,
-        });
-        queryClient.setQueryData(["availability-exception", updated.date], { items: [updated] });
-      }
     },
     // Aunque falle a mitad, se recarga lo guardado para no duplicar horarios al reintentar.
     onSettled: async (_data, error) => {
@@ -244,93 +204,13 @@ function ScheduleForm({
         <Tabs value={daily} onValueChange={setDaily} buttons={[...dailyChoices]} />
       </FormSection>
 
-      <Divider />
-
-      <FormSection
-        title="Un día diferente (opcional)"
-        hint="Elige una fecha para cambiar solo ese día. Sin intervalos, ese día queda libre de estudio."
-      >
-        <DateField
-          label="Fecha"
-          value={exceptionDate}
-          onChange={(value) => {
-            setExceptionDate(value);
-            setExceptionWindows(null);
-          }}
-        />
-        {existing.isFetching && <ActivityIndicator accessibilityLabel="Consultando el día" />}
-        {existing.isError && <Text accessibilityRole="alert">{userMessage(existing.error)}</Text>}
-        {exceptionDate !== "" && exceptionWindows && (
-          <View style={styles.group}>
-            {exceptionWindows.length === 0 && (
-              <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                Ninguna hora: ese día no se planifica estudio.
-              </Text>
-            )}
-            {exceptionWindows.map((window, position) => (
-              <View key={window.key} style={styles.slotRow}>
-                <View style={styles.flex}>
-                  <TimeField
-                    label="Desde"
-                    value={window.start}
-                    onChange={(start) =>
-                      setExceptionWindows((current) =>
-                        (current ?? []).map((item) =>
-                          item.key === window.key ? { ...item, start } : item,
-                        ),
-                      )
-                    }
-                  />
-                </View>
-                <View style={styles.flex}>
-                  <TimeField
-                    label="Hasta"
-                    value={window.end}
-                    onChange={(end) =>
-                      setExceptionWindows((current) =>
-                        (current ?? []).map((item) =>
-                          item.key === window.key ? { ...item, end } : item,
-                        ),
-                      )
-                    }
-                  />
-                </View>
-                <IconButton
-                  icon="close"
-                  size={20}
-                  accessibilityLabel={`Quitar intervalo ${position + 1}`}
-                  onPress={() =>
-                    setExceptionWindows((current) =>
-                      (current ?? []).filter((item) => item.key !== window.key),
-                    )
-                  }
-                  style={styles.remove}
-                />
-              </View>
-            ))}
-            <Button
-              mode="outlined"
-              icon="plus"
-              onPress={() =>
-                setExceptionWindows((current) => {
-                  const start = current?.at(-1)?.end ?? "08:00";
-                  return [...(current ?? []), { key: uuidv4(), start, end: twoHoursAfter(start) }];
-                })
-              }
-            >
-              Agregar intervalo
-            </Button>
-          </View>
-        )}
-      </FormSection>
-
       {offline && (
         <Text style={{ color: theme.colors.error }}>Sin conexión. Conéctate para guardar.</Text>
       )}
       <Button
         mode="contained"
         loading={save.isPending}
-        disabled={offline || save.isPending || existing.isFetching}
+        disabled={offline || save.isPending}
         onPress={() => save.mutate()}
       >
         Guardar
@@ -342,8 +222,4 @@ function ScheduleForm({
 const styles = StyleSheet.create({
   form: { gap: layout.sectionGap },
   group: { gap: layout.itemGap },
-  flex: { flex: 1 },
-  dayHeader: { flexDirection: "row", alignItems: "center" },
-  slotRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  remove: { margin: 0, marginTop: 6 },
 });

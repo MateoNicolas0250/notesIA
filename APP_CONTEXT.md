@@ -82,13 +82,11 @@ El estudiante puede tener toda la información registrada y aun así no saber si
 - franjas de estudio y horas ocupadas (clases, trabajo u otros bloqueos);
 - actividades académicas, exámenes, personales y rutinas;
 - subtareas;
-- recurrencia básica;
 - prioridad, fecha límite, inicio mínimo, estimación, progreso y estado.
 
 ### Disponibilidad
 
 - reglas semanales;
-- excepciones por fecha;
 - eventos fijos;
 - jornada y duración mínima/máxima de sesión;
 - detección de solapamientos.
@@ -187,13 +185,11 @@ erDiagram
 - Completar fija progreso en 100 y registra `completedAt`.
 - Reabrir crea historial.
 - El tiempo real se deriva de sesiones cerradas.
-- Una actividad recurrente genera instancias; no se modifica retroactivamente toda la serie sin confirmación.
 
 ### Disponibilidad
 
 - Se interpreta en la zona horaria del usuario.
 - Un intervalo que cruza medianoche se divide.
-- Las excepciones tienen prioridad sobre reglas semanales.
 - Eventos fijos y bloques bloqueados restan capacidad.
 - Un bloque no puede ubicarse fuera de disponibilidad.
 - En la app, **Horario** reúne las franjas en que el estudiante acepta estudiar y
@@ -252,7 +248,7 @@ Los umbrales se versionan y prueban. Un LLM no decide el nivel.
 - prioridad;
 - fecha límite e inicio mínimo;
 - trabajo restante;
-- disponibilidad y excepciones;
+- disponibilidad;
 - eventos fijos;
 - bloques bloqueados;
 - duración mínima/máxima;
@@ -344,7 +340,6 @@ Base `/v1`.
 - `/calendar-events`
 - `/activities`
 - `/availability-rules`
-- `/availability-exceptions`
 - `/time-entries`
 - `/risk-assessments`
 - `/notifications`

@@ -7,7 +7,6 @@ import {
   createAccountDeletionRepository,
   createAccountExportRepository,
   createActivityRepository,
-  createActivitySeriesRepository,
   createAdminRateLimiter,
   createAdminRepository,
   createAiContextRepository,
@@ -193,11 +192,6 @@ const app = createApp(
           process.env.BETTER_AUTH_SECRET,
         )
       : null,
-  },
-  {
-    getSession,
-    series: createActivitySeriesRepository(repositoryPool),
-    profiles: createProfileRepository(repositoryPool),
   },
   writeHttpObservation,
   writeTraceObservation,

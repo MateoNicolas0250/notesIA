@@ -151,50 +151,6 @@ test("availability is private, versioned and capacity subtracts fixed events", a
   );
   expect(await otherCapacity.json()).toMatchObject({ totalMinutes: 0 });
 
-  const exception = await app.request("/v1/availability-exceptions/2026-09-29", {
-    method: "PUT",
-    headers: headers(cookieA),
-    body: JSON.stringify({ version: null, windows: [] }),
-  });
-  expect(exception.status).toBe(201);
-  expect(await exception.json()).toMatchObject({ date: "2026-09-29", windows: [], version: 1 });
-  expect(
-    (
-      await app.request("/v1/availability-exceptions/2026-09-29", {
-        method: "PUT",
-        headers: headers(cookieA),
-        body: JSON.stringify({ version: null, windows: [] }),
-      })
-    ).status,
-  ).toBe(409);
-  expect(
-    (
-      await app.request("/v1/availability-exceptions/2026-09-29", {
-        method: "PUT",
-        headers: headers(cookieA),
-        body: JSON.stringify({
-          version: 1,
-          windows: [
-            { startMinute: 600, endMinute: 660 },
-            { startMinute: 650, endMinute: 700 },
-          ],
-        }),
-      })
-    ).status,
-  ).toBe(422);
-  const replaced = await app.request("/v1/availability-exceptions/2026-09-29", {
-    method: "PUT",
-    headers: headers(cookieA),
-    body: JSON.stringify({ version: 1, windows: [] }),
-  });
-  expect(replaced.status).toBe(200);
-  expect(await replaced.json()).toMatchObject({ version: 2 });
-  expect(
-    await json("/v1/availability/capacity?from=2026-09-28&through=2026-09-30", cookieA),
-  ).toMatchObject({ totalMinutes: 120 });
-  expect(
-    await json("/v1/availability-exceptions?from=2026-09-28&through=2026-09-30", cookieB),
-  ).toEqual({ items: [] });
   expect(
     (
       await app.request("/v1/availability/capacity?from=2026-09-28&through=2026-10-31", {

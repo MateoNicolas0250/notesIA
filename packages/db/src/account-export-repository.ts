@@ -39,20 +39,9 @@ const sections = [
     WHERE usuario_id = $1 ORDER BY usuario_id LIMIT $2 OFFSET $3`,
   },
   {
-    name: "activitySeries",
-    sql: `SELECT id, tipo AS kind, titulo AS title,
-    descripcion AS description, prioridad AS priority,
-    minutos_estimados AS "estimatedMinutes", frecuencia AS frequency,
-    inicia_el AS "startOn", hasta_el AS "throughOn",
-    zona_horaria AS "timeZone", cantidad_instancias AS "instanceCount",
-    creado_en AS "createdAt" FROM dominio.series_actividades
-    WHERE usuario_id = $1 ORDER BY id LIMIT $2 OFFSET $3`,
-  },
-  {
     name: "activities",
     sql: `SELECT id, tipo AS kind,
     titulo AS title, descripcion AS description, estado AS status, prioridad AS priority,
-    serie_id AS "seriesId", ocurre_el AS "occursOn",
     inicio_minimo AS "startAfterAt", fecha_limite AS "deadlineAt",
     minutos_estimados AS "estimatedMinutes", porcentaje_progreso AS "progressPercent",
     completado_en AS "completedAt", archivado_en AS "archivedAt",
@@ -104,19 +93,6 @@ const sections = [
     minuto_inicio AS "startMinute", minuto_fin AS "endMinute", version,
     archivado_en AS "archivedAt", actualizado_en AS "updatedAt"
     FROM dominio.reglas_disponibilidad WHERE usuario_id = $1 ORDER BY id LIMIT $2 OFFSET $3`,
-  },
-  {
-    name: "availabilityExceptions",
-    sql: `SELECT fecha AS date, version,
-    actualizado_en AS "updatedAt" FROM dominio.excepciones_disponibilidad
-    WHERE usuario_id = $1 ORDER BY fecha LIMIT $2 OFFSET $3`,
-  },
-  {
-    name: "exceptionWindows",
-    sql: `SELECT fecha AS date, posicion AS position,
-    minuto_inicio AS "startMinute", minuto_fin AS "endMinute"
-    FROM dominio.ventanas_excepcion WHERE usuario_id = $1
-    ORDER BY fecha, posicion LIMIT $2 OFFSET $3`,
   },
   {
     name: "plans",
