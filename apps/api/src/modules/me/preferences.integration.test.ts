@@ -115,7 +115,7 @@ test("preferences are created with the account, private and versioned", async ()
   const actorId = actor.rows[0]?.id;
   const revision = () =>
     pool.query<{ revision: string }>(
-      "SELECT revision::text FROM dominio.revisiones_planificacion WHERE usuario_id = $1",
+      "SELECT revision_planificacion::text AS revision FROM autenticacion.usuarios WHERE id = $1",
       [actorId],
     );
   const beforeChannelChange = (await revision()).rows[0]?.revision;

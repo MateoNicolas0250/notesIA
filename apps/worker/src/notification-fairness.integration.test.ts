@@ -36,8 +36,8 @@ test("quiet hours do not drop reminders: every due notice is created", async () 
     ],
   );
   await pool.query(
-    `UPDATE dominio.perfiles_usuario SET zona_horaria = 'Etc/UTC'
-     WHERE usuario_id IN ($1, $2)`,
+    `UPDATE autenticacion.usuarios SET zona_horaria = 'Etc/UTC'
+     WHERE id IN ($1, $2)`,
     [quietUserId, activeUserId],
   );
   await pool.query(

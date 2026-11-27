@@ -35,7 +35,6 @@ function appWithSession(userId: string | null) {
     undefined,
     undefined,
     undefined,
-    undefined,
     {
       getSession: async () =>
         userId ? { user: { id: userId, email: "estudiante@example.test" } } : null,

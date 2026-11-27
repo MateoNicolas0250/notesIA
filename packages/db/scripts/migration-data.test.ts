@@ -40,7 +40,12 @@ import {
   pushState,
   type Snapshot,
 } from "./migration-data-cases";
-import { applyPendingMigrations, readAppliedMigrations, withTemporaryDatabase } from "./migrations";
+import {
+  applyPendingMigrations,
+  beginMigrationTransaction,
+  readAppliedMigrations,
+  withTemporaryDatabase,
+} from "./migrations";
 
 const BASELINE = "0066_cursor_descanso_racha.sql";
 const DROP_VERIFICATIONS = "0067_quitar_verificaciones.sql";
@@ -76,14 +81,13 @@ const WITHOUT_DISTINCT_VALUE: Record<string, string> = {
     "al insertar, el trigger de 0052 copia el avatar al perfil y lo deja en NULL",
   "dominio.eventos_calendario.origen":
     "eventos_calendario_origen_ck solo admite 'manual', el predeterminado",
-  "dominio.latido_procesos.id": "latido_procesos_id_check solo admite true, el predeterminado",
 };
 const baselineSeed = readFileSync(new URL("./migration-data-seed.sql", import.meta.url), "utf8");
 
 /** Igual que los ejecutores: todo lo pendiente en una sola transacción. */
 async function migrate(db: Client, through?: string) {
   try {
-    await db.query("BEGIN");
+    await beginMigrationTransaction(db);
     await applyPendingMigrations(db, await readAppliedMigrations(db), { through });
     await db.query("COMMIT");
   } catch (error) {
@@ -1645,7 +1649,8 @@ test(
   "0072 solo admite filas completas de proveedor o de uso, cada uso con un proveedor que existe",
   () =>
     withSeededBaseline(async (db) => {
-      await migrate(db);
+      // Hasta 0072: desde 0079 la aplicación ni siquiera puede cambiar clave, tipo o id.
+      await migrate(db, UNIFY_AI);
       /** Ejecuta como la aplicación, deshace todo y devuelve el SQLSTATE o "accepted". */
       const attempt = async (statement: string, prepare?: string) => {
         await db.query("BEGIN");
@@ -2153,7 +2158,7 @@ test(
           await applying.query("begin");
           // Aplicar un plan toma primero la revisión y después el plan activo.
           await applying.query(
-            "select 1 from dominio.revisiones_planificacion where usuario_id = $1 for update",
+            "select 1 from autenticacion.usuarios where id = $1 for no key update",
             [SEEDED_USER],
           );
           saving = preferences
@@ -2471,6 +2476,14 @@ test(
 const HISTORY_JSONB = "0075_historial_reportes_en_jsonb.sql";
 const UNIFY_AUTH_MAIL = "0076_unir_correos_autenticacion.sql";
 const ACCOUNT_STATE = "0077_rol_y_eliminacion_en_usuarios.sql";
+const UNIFY_PROFILE = "0078_perfil_y_preferencias_unificados.sql";
+const DROP_HEARTBEAT = "0079_quitar_latido_y_proteger_configuracion_ia.sql";
+const PROFILE_TABLES = [
+  "dominio.perfiles_usuario",
+  "dominio.revisiones_planificacion",
+  "dominio.planificacion_automatica",
+  "dominio.preferencias_avisos",
+];
 const ACCOUNT_BLOCK = [
   {
     migration: HISTORY_JSONB,
@@ -2496,6 +2509,13 @@ const ACCOUNT_BLOCK = [
       "autenticacion.usuarios",
     ],
     tables: 29,
+  },
+  {
+    migration: UNIFY_PROFILE,
+    previous: ACCOUNT_STATE,
+    before: [...PROFILE_TABLES, "dominio.preferencias_usuario"],
+    structure: [...PROFILE_TABLES, "dominio.preferencias_usuario", "autenticacion.usuarios"],
+    tables: 25,
   },
 ];
 
@@ -2659,6 +2679,248 @@ test(
         [HISTORY_ACTOR],
       );
       expect(account.rows).toEqual([{ rol: "admin", version: 8, deletion: null }]);
+    }),
+  TIMEOUT_MS,
+);
+
+/**
+ * Un cambio sin confirmar en una sola de las tablas que 0078 copia y borra. Sin los triggers,
+ * la escritura no toca ninguna otra: si falta el bloqueo de esa tabla, la copia no lo ve.
+ */
+const UNCOMMITTED_BEFORE_0078 = [
+  {
+    table: "el perfil",
+    write: "update dominio.perfiles_usuario set idioma = 'es', version = 70 where usuario_id = $1",
+    read: "select idioma = 'es' and perfil_version = 70 as kept from autenticacion.usuarios where id = $1",
+  },
+  {
+    table: "la revisión de planificación",
+    write: "update dominio.revisiones_planificacion set revision = 777 where usuario_id = $1",
+    read: "select revision_planificacion = 777 as kept from autenticacion.usuarios where id = $1",
+  },
+  {
+    table: "el estado del planificador",
+    write: "update dominio.planificacion_automatica set revision = 555 where usuario_id = $1",
+    read: "select plan_automatico_revision = 555 as kept from autenticacion.usuarios where id = $1",
+  },
+  {
+    table: "las preferencias de avisos",
+    write: `update dominio.preferencias_avisos set anticipacion_plazo_minutos = 200
+            where usuario_id = $1`,
+    read: `select anticipacion_plazo_minutos = 200 as kept from dominio.preferencias_usuario
+           where usuario_id = $1`,
+  },
+];
+
+for (const { table, write, read } of UNCOMMITTED_BEFORE_0078)
+  test(
+    `0078 espera a quien escribía ${table} y no pierde su cambio`,
+    () =>
+      withSeededBaseline(async (db) => {
+        await migrate(db, ACCOUNT_STATE);
+        const outcome = await migrateDuringWrite(db, UNIFY_PROFILE, async (writer) => {
+          await writer.query("set local session_replication_role = replica");
+          await writer.query(write, [SEEDED_USER]);
+        });
+        expect(outcome).toBe("migrated");
+        expect((await db.query(read, [SEEDED_USER])).rows).toEqual([{ kept: true }]);
+      }),
+    TIMEOUT_MS,
+  );
+
+test(
+  "0078 toma las preferencias antes que la revisión: no se interbloquea con quien las guarda",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, ACCOUNT_STATE);
+      const revision = async (table: string, key: string, column: string) =>
+        Number(
+          (
+            await db.query(`select ${column} as value from ${table} where ${key} = $1`, [
+              SEEDED_USER,
+            ])
+          ).rows[0]?.value,
+        );
+      const before = await revision("dominio.revisiones_planificacion", "usuario_id", "revision");
+      // Como la aplicación: primero la fila de preferencias y su trigger avanza la revisión.
+      const outcome = await migrateDuringWrite(
+        db,
+        UNIFY_PROFILE,
+        (writer) =>
+          writer.query(
+            "select 1 from dominio.preferencias_usuario where usuario_id = $1 for update",
+            [SEEDED_USER],
+          ),
+        (writer) =>
+          writer.query(
+            "update dominio.preferencias_usuario set sesion_minima = 31 where usuario_id = $1",
+            [SEEDED_USER],
+          ),
+      );
+      expect(outcome).toBe("migrated");
+      expect(await revision("autenticacion.usuarios", "id", "revision_planificacion")).toBe(
+        before + 1,
+      );
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "la reversión de 0078 devuelve los triggers de registro, de nombre y de enfriamiento",
+  () =>
+    withSeededBaseline(async (db) => {
+      const triggers = async () =>
+        (
+          await db.query(
+            `select pg_get_triggerdef(oid) as definition from pg_trigger
+             where not tgisinternal order by 1`,
+          )
+        ).rows;
+      await migrate(db, ACCOUNT_STATE);
+      const original = await triggers();
+      await migrate(db, UNIFY_PROFILE);
+      await db.query(rollbackSql(UNIFY_PROFILE));
+      expect(await triggers()).toEqual(original);
+      const user = crypto.randomUUID();
+      await db.query(
+        `insert into autenticacion.usuarios (id, nombre, correo, correo_verificado, avatar)
+         values ($1, 'Tras revertir', 'rollback@example.test', true, 'avatar-owl')`,
+        [user],
+      );
+      await db.query("update autenticacion.usuarios set nombre = 'Otro' where id = $1", [user]);
+      const created = await db.query(
+        `select p.nombre, p.avatar, u.avatar as transport, r.revision::int,
+           (select count(*)::int from dominio.preferencias_avisos n
+            where n.usuario_id = u.id) as notices
+         from autenticacion.usuarios u
+         join dominio.perfiles_usuario p on p.usuario_id = u.id
+         join dominio.revisiones_planificacion r on r.usuario_id = u.id
+         where u.id = $1`,
+        [user],
+      );
+      expect(created.rows).toEqual([
+        { nombre: "Otro", avatar: "avatar-owl", transport: null, revision: 3, notices: 1 },
+      ]);
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "las migraciones no pierden lo confirmado mientras esperan, aunque la base lea repetible",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, ACCOUNT_STATE);
+      // Como un servidor con default_transaction_isolation = 'repeatable read': la primera
+      // consulta fijaría la foto antes de los bloqueos y la copia no vería lo confirmado después.
+      await db.query("set default_transaction_isolation = 'repeatable read'");
+      const outcome = await migrateDuringWrite(db, UNIFY_PROFILE, async (writer) => {
+        await writer.query("set local session_replication_role = replica");
+        await writer.query(
+          `update dominio.preferencias_avisos set anticipacion_plazo_minutos = 200
+           where usuario_id = $1`,
+          [SEEDED_USER],
+        );
+      });
+      expect(outcome).toBe("migrated");
+      const kept = await db.query(
+        `select anticipacion_plazo_minutos as minutes from dominio.preferencias_usuario
+         where usuario_id = $1`,
+        [SEEDED_USER],
+      );
+      expect(kept.rows).toEqual([{ minutes: 200 }]);
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "la ejecución compartida rechaza una transacción que no lee lo confirmado",
+  () =>
+    withTemporaryDatabase(async (db) => {
+      await db.query("begin isolation level repeatable read");
+      try {
+        await expect(applyPendingMigrations(db, new Map())).rejects.toThrow(/read committed/);
+      } finally {
+        await db.query("rollback");
+      }
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "tras 0079 la aplicación no puede cambiar la clave, el tipo ni el id de la configuración de IA",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db);
+      await withApplicationPool(db, async (pool) => {
+        const code = (sql: string) =>
+          pool.query(sql).then(
+            () => "accepted",
+            (error: { code?: string }) => error.code,
+          );
+        for (const assignment of [
+          "clave = clave",
+          "tipo = tipo",
+          "id = id",
+          "id = gen_random_uuid()",
+        ])
+          expect({
+            assignment,
+            code: await code(`update dominio.configuracion_ia set ${assignment}`),
+          }).toEqual({ assignment, code: "42501" });
+        expect(
+          await code(
+            `insert into dominio.configuracion_ia (clave, tipo, id, clave_cifrada)
+             select clave, tipo, gen_random_uuid(), clave_cifrada from dominio.configuracion_ia
+             where tipo = 'provider'
+             on conflict (clave) do update set id = excluded.id`,
+          ),
+        ).toBe("42501");
+        expect(await code("delete from dominio.configuracion_ia")).toBe("42501");
+        // Lo que guarda la aplicación se sigue pudiendo cambiar y bloquear.
+        expect(
+          await code(
+            `update dominio.configuracion_ia set habilitado = habilitado,
+               actualizado_en = actualizado_en, clave_cifrada = clave_cifrada,
+               proveedor_clave = proveedor_clave, modelo_id = modelo_id,
+               tiempo_limite_ms = tiempo_limite_ms, maximo_salida_tokens = maximo_salida_tokens,
+               presupuesto_diario_tokens = presupuesto_diario_tokens,
+               precio_entrada_usd_millon = precio_entrada_usd_millon,
+               precio_salida_usd_millon = precio_salida_usd_millon`,
+          ),
+        ).toBe("accepted");
+        expect(
+          await code("select id from dominio.configuracion_ia where tipo = 'provider' for update"),
+        ).toBe("accepted");
+      });
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "la reversión de 0079 recupera el latido y los permisos, y vuelve a aplicarse",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, UNIFY_PROFILE);
+      expect((await columnsByTable(db)).size).toBe(25);
+      const state = async () => ({
+        heartbeat: await tableStructure(db, "dominio.latido_procesos"),
+        config: await tableStructure(db, "dominio.configuracion_ia"),
+        columnGrants: (
+          await db.query(
+            `select attname, attacl::text from pg_attribute
+             where attrelid = 'dominio.configuracion_ia'::regclass and attacl is not null
+             order by 1`,
+          )
+        ).rows,
+      });
+      const original = await state();
+      await migrate(db, DROP_HEARTBEAT);
+      expect((await columnsByTable(db)).size).toBe(24);
+      await db.query(rollbackSql(DROP_HEARTBEAT));
+      expect(await state()).toEqual(original);
+      expect((await readAppliedMigrations(db)).has(DROP_HEARTBEAT)).toBe(false);
+      await migrate(db, DROP_HEARTBEAT);
+      expect((await columnsByTable(db)).size).toBe(24);
     }),
   TIMEOUT_MS,
 );

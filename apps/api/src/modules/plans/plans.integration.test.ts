@@ -87,7 +87,6 @@ const app = createApp(
     now: () => apiNow,
   },
   undefined,
-  undefined,
   {
     getSession,
     notifications: createNotificationRepository(pool),

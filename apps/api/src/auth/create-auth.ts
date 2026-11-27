@@ -122,7 +122,9 @@ export function createAuth(options: AuthOptions) {
         createdAt: "creado_en",
         updatedAt: "actualizado_en",
       },
-      // Avatar elegido al registrarse; el trigger crear_perfil_usuario lo copia al perfil.
+      // Avatar elegido al registrarse. Es la única columna del perfil que se declara: el resto,
+      // la revisión de planificación, el estado del planificador, el rol y la eliminación de la
+      // cuenta quedan fuera, así que Better Auth no las lee ni las escribe.
       additionalFields: {
         avatar: {
           type: "string",

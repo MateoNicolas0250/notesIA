@@ -6,6 +6,8 @@ import {
   readDeletionPolicy,
   readOperationalAlertConfig,
   readRecoveryConfig,
+  readWorkerHealthListenConfig,
+  readWorkerHealthUrl,
 } from "./index";
 
 const valid = {
@@ -143,4 +145,31 @@ test("operational alerts require a signed HTTPS destination and bounded interval
     expect(() =>
       readOperationalAlertConfig({ ...valid, OPS_ALERT_AI_COST_LIMIT_USD_15M: limit }),
     ).toThrow();
+});
+
+test("the worker health endpoint listens on loopback unless told otherwise", () => {
+  expect(readWorkerHealthListenConfig({})).toEqual({ hostname: "127.0.0.1", port: 3101 });
+  expect(
+    readWorkerHealthListenConfig({ WORKER_HEALTH_HOST: "0.0.0.0", WORKER_HEALTH_PORT: "4000" }),
+  ).toEqual({ hostname: "0.0.0.0", port: 4000 });
+  expect(() => readWorkerHealthListenConfig({ WORKER_HEALTH_PORT: "0" })).toThrow(
+    "WORKER_HEALTH_PORT",
+  );
+  expect(() => readWorkerHealthListenConfig({ WORKER_HEALTH_HOST: "a b" })).toThrow(
+    "WORKER_HEALTH_HOST",
+  );
+});
+
+test("the API has a local default for the worker URL and none in production", () => {
+  expect(readWorkerHealthUrl({})).toBe("http://127.0.0.1:3101/health");
+  expect(readWorkerHealthUrl({ WORKER_HEALTH_PORT: "4000" })).toBe("http://127.0.0.1:4000/health");
+  expect(readWorkerHealthUrl({ NODE_ENV: "production" })).toBeNull();
+  expect(
+    readWorkerHealthUrl({
+      NODE_ENV: "production",
+      WORKER_HEALTH_URL: "http://worker:3101/health",
+    }),
+  ).toBe("http://worker:3101/health");
+  for (const invalid of ["worker:3101", "ftp://worker/health", "http://user:secret@worker/health"])
+    expect(() => readWorkerHealthUrl({ WORKER_HEALTH_URL: invalid })).toThrow("WORKER_HEALTH_URL");
 });

@@ -1,5 +1,6 @@
-// El rol y la solicitud de eliminación viven en la tabla de cuentas de Better Auth: ninguna de
-// sus rutas puede escribirlos ni devolverlos.
+// El rol, la solicitud de eliminación, el perfil, la revisión de planificación y el estado del
+// planificador viven en la tabla de cuentas de Better Auth: ninguna de sus rutas puede
+// escribirlos ni devolverlos (salvo el avatar elegido al registrarse).
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -60,12 +61,57 @@ const internal = {
   eliminacion_solicitada_en: "2026-01-01T00:00:00Z",
   eliminacion_ejecutar_en: "2026-01-02T00:00:00Z",
 };
+/** Perfil, revisión y planificador: son de la API y del worker, no de Better Auth. */
+const planning = {
+  idioma: "en",
+  zona_horaria: "Pacific/Kiritimati",
+  configuracion_inicial_en: "2026-01-01T00:00:00Z",
+  perfil_version: 9,
+  perfil_creado_en: "2020-01-01T00:00:00Z",
+  perfil_actualizado_en: "2020-01-01T00:00:00Z",
+  revision_planificacion: 99,
+  plan_automatico_revision: 99,
+  plan_automatico_fecha: "2026-01-01",
+  plan_automatico_intentado_en: "2026-01-01T00:00:00Z",
+};
 const camel = (key: string) => key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase());
 /** Todos los nombres con los que alguien podría intentarlo. */
 const attempt: Record<string, unknown> = {
   ...internal,
-  ...Object.fromEntries(Object.entries(internal).map(([key, value]) => [camel(key), value])),
+  ...planning,
+  ...Object.fromEntries(
+    Object.entries({ ...internal, ...planning }).map(([key, value]) => [camel(key), value]),
+  ),
   role: "admin",
+  language: "en",
+  timeZone: "Pacific/Kiritimati",
+};
+
+async function storedPlanning(email: string) {
+  const result = await seed.query(
+    `SELECT idioma, zona_horaria, configuracion_inicial_en, perfil_version,
+       perfil_creado_en > now() - interval '1 hour' AS created_now,
+       perfil_actualizado_en > now() - interval '1 hour' AS updated_now,
+       revision_planificacion::int AS revision_planificacion, plan_automatico_revision,
+       plan_automatico_fecha, plan_automatico_intentado_en
+     FROM autenticacion.usuarios WHERE correo = $1`,
+    [email],
+  );
+  return result.rows[0];
+}
+
+/** Lo que deja el registro: la revisión en 1 es la de sus preferencias recién creadas. */
+const untouchedPlanning = {
+  idioma: "es",
+  zona_horaria: "Etc/UTC",
+  configuracion_inicial_en: null,
+  perfil_version: 1,
+  created_now: true,
+  updated_now: true,
+  revision_planificacion: 1,
+  plan_automatico_revision: null,
+  plan_automatico_fecha: null,
+  plan_automatico_intentado_en: null,
 };
 
 async function stored(email: string) {
@@ -114,6 +160,7 @@ test("sign up and user updates can neither set, change nor read the role or dele
     expect(registered.status).toBe(200);
     bodies.push(await registered.text());
     expect(await stored(email)).toEqual({ nombre: "Cuenta", ...untouched });
+    expect(await storedPlanning(email)).toEqual(untouchedPlanning);
     const cookie = registered.headers.get("set-cookie")?.split(";")[0] ?? "";
 
     expect((await post("update-user", attempt, cookie)).status).toBe(404);
@@ -123,6 +170,7 @@ test("sign up and user updates can neither set, change nor read the role or dele
     expect(renamed.status).toBe(200);
     bodies.push(await renamed.text());
     expect(await stored(email)).toEqual({ nombre: "Otro nombre", ...untouched });
+    expect(await storedPlanning(email)).toEqual(untouchedPlanning);
 
     // Con rol y solicitud ya guardados, el propio usuario tampoco puede quitarlos ni verlos.
     await seed.query(
@@ -138,6 +186,7 @@ test("sign up and user updates can neither set, change nor read the role or dele
     const clearing = { ...cleared, rolVersion: 0, rol_version: 0, name: "Final" };
     expect((await betterAuth("update-user", clearing, cookie)).status).toBe(200);
     expect(await stored(email)).toEqual({ ...staffState, nombre: "Final" });
+    expect(await storedPlanning(email)).toEqual(untouchedPlanning);
     const signedIn = await post("sign-in/email", { email, password });
     expect(signedIn.status).toBe(200);
     bodies.push(await signedIn.text());
@@ -148,7 +197,9 @@ test("sign up and user updates can neither set, change nor read the role or dele
     expect(sessionBody).toContain(email);
     bodies.push(sessionBody);
     for (const body of bodies)
-      expect(body).not.toMatch(/"(rol|role|eliminacion)[A-Za-z_]*"\s*:|support|cdcdcdcd/);
+      expect(body).not.toMatch(
+        /"(rol|role|eliminacion|idioma|zona|perfil|revision|plan|configuracion|language|timeZone)[A-Za-z_]*"\s*:|support|cdcdcdcd/,
+      );
   } finally {
     await created.pool.end();
   }

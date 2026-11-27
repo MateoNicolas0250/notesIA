@@ -72,9 +72,9 @@ añaden disponibilidad, planes, tiempo real, progreso, preferencias, periodos,
 claves de idempotencia, outbox, avisos internos y revisión
 transaccional de sus fuentes (`0071` retiró el tiempo real y el historial de
 actividades). El rol
-`notesia_app` solo tiene uso de los esquemas y operaciones sobre sus tablas. El perfil
-se crea dentro de la misma transacción que el usuario Better Auth mediante el trigger
-`usuarios_perfil_creado`.
+`notesia_app` solo tiene uso de los esquemas y operaciones sobre sus tablas. Desde `0078`
+el perfil son columnas de la cuenta; un trigger crea sus preferencias en la misma
+transacción que el usuario Better Auth.
 `0023` añade proveedores de IA con clave cifrada, rutas por caso y uso auditado sin
 guardar prompts ni respuestas. `AI_ENCRYPTION_KEY` debe contener 32 bytes aleatorios
 en base64 para configurar proveedores; se conserva fuera del repositorio y se respalda
@@ -87,7 +87,12 @@ rol_asignado_en = now(), rol_actualizado_en = now() where correo = '...';`.
 `0075` guarda el historial de cada reporte en el propio reporte (solo admite entradas
 nuevas), `0076` une los correos de recuperación y verificación en
 `correos_autenticacion` y `0077` pasa el rol y la solicitud de eliminación a la cuenta.
-Las tres se aplican con la API y el worker detenidos, conservan todos los datos y tienen
+`0078` pasa el perfil, la revisión y el estado del planificador a la cuenta y une las
+preferencias de avisos en `preferencias_usuario` (25 tablas); desde ella solo la zona
+horaria del perfil hace replanificar. `0079` retira el latido del worker (24 tablas) e
+impide a la aplicación cambiar `clave`, `tipo` o `id` de la configuración de IA. Los
+ejecutores abren siempre la transacción en `read committed`.
+Las cinco se aplican con la API y el worker detenidos, conservan todos los datos y tienen
 reversión en `packages/db/rollback`, que se ejecuta de la más nueva a la más antigua con
 el código anterior desplegado.
 `0025` añade preferencias versionadas de avisos y notificaciones internas de plazo,
@@ -111,8 +116,7 @@ hasta configurar la política aprobada en ambas aplicaciones.
 de creación. `GET /v1/admin/users` y `PUT /v1/admin/users/:userId/suspension`
 exigen rol admin y TOTP reciente; la mutación pide origen, contraseña y confirmación.
 La suspensión revoca sesiones y bloquea nuevos inicios hasta reactivar.
-`0032` guarda el último latido del worker para el panel de salud; cada ciclo lo
-actualiza aunque no haya trabajos disponibles.
+`0032` guardaba el último latido del worker; `0079` lo retiró (ver más abajo).
 `0033` permite repetir una alerta de riesgo una vez vencido el enfriamiento.
 El worker evita duplicarla evaluando y avisando con el plan activo bloqueado (ver
 `0073`); los índices de plazo y bloque siguen evitando sus duplicados.
@@ -430,6 +434,10 @@ En otra terminal, iniciar el worker de avisos internos:
 bun run dev:worker
 ```
 
+El worker responde su salud en `http://127.0.0.1:3101/health` y la API le pregunta ahí
+para el panel y las alertas. Fuera de producción no hace falta configurar nada; para otro
+puerto, definir `WORKER_HEALTH_PORT` en ambos (o `WORKER_HEALTH_URL` en la API).
+
 En otra terminal, iniciar el panel administrativo:
 
 ```bash
@@ -513,7 +521,7 @@ fragmento en la URL. Por defecto la API consulta PostgreSQL cada 30 segundos y
 repite una condición activa cada 15 minutos; ambos intervalos se pueden acotar con
 las variables mostradas en `.env.example`. No se envían usuarios, payloads, SQL,
 URLs internas ni excepciones: solo el origen del despliegue, estado, fecha y los
-códigos de alerta con su cola o proveedor. Además del latido y las colas, la API
+códigos de alerta con su cola o proveedor. Además del estado del worker y las colas, la API
 agrega los resultados de IA de los 15 minutos anteriores. Señala un proveedor
 indisponible desde cinco fallos de transporte sin éxitos y una tasa de error
 sostenida desde diez resultados con al menos 50 % de errores. La alerta de costo
@@ -684,8 +692,8 @@ estado del envío no cambia la versión del aviso.
 La selección descarta candidatos en horas silenciosas antes de limitar el lote,
 para que esos candidatos no retrasen avisos elegibles de otras cuentas.
 La inserción vuelve a comprobar las horas silenciosas y bloquea brevemente las
-preferencias y la zona horaria del perfil: un cambio confirmado durante la búsqueda
-impide crear un aviso con la configuración anterior.
+preferencias: un cambio confirmado durante la búsqueda impide crear un aviso con la
+configuración anterior. La cuenta (donde está la zona horaria) no se bloquea.
 Al insertar recordatorios de plazo o bloque, el worker vuelve a comprobar y bloquear
 la actividad y el plan: una actividad ya terminada o un plan reemplazado no genera
 un aviso seleccionado previamente.

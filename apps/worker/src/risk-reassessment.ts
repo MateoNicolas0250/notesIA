@@ -44,9 +44,9 @@ export function createRiskReassessment(pool: Pool) {
       const candidates = await pool.query<Candidate>(
         `SELECT p.usuario_id AS "userId", p.id AS "planId"
          FROM dominio.planes p
-         JOIN dominio.revisiones_planificacion revision ON revision.usuario_id = p.usuario_id
+         JOIN autenticacion.usuarios account ON account.id = p.usuario_id
          WHERE p.estado = 'active' AND ($2::uuid IS NULL OR p.usuario_id = $2) AND (
-           p.riesgo_revision_comprobada IS DISTINCT FROM revision.revision
+           p.riesgo_revision_comprobada IS DISTINCT FROM account.revision_planificacion
            OR p.riesgo_comprobar_en IS NULL OR p.riesgo_comprobar_en <= $1)
          ORDER BY p.riesgo_comprobar_en NULLS FIRST, p.id LIMIT 1`,
         [now, onlyUserId],
@@ -56,19 +56,16 @@ export function createRiskReassessment(pool: Pool) {
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
-        // Mismo orden que quien guarda: sus preferencias o su perfil y después la revisión.
-        // Crear un aviso también las lee bloqueadas.
+        // Mismo orden que quien guarda: sus preferencias, después la cuenta (que guarda el
+        // perfil y la revisión) y al final el plan. Crear un aviso también las lee bloqueadas.
+        // NO KEY UPDATE no detiene a quien solo referencia la cuenta.
         await client.query(
           "SELECT 1 FROM dominio.preferencias_usuario WHERE usuario_id = $1 FOR SHARE",
           [candidate.userId],
         );
-        await client.query(
-          "SELECT 1 FROM dominio.perfiles_usuario WHERE usuario_id = $1 FOR SHARE",
-          [candidate.userId],
-        );
         const revisionRow = await client.query<{ revision: string }>(
-          `SELECT revision::text FROM dominio.revisiones_planificacion
-           WHERE usuario_id = $1 FOR SHARE`,
+          `SELECT revision_planificacion::text AS revision FROM autenticacion.usuarios
+           WHERE id = $1 FOR NO KEY UPDATE`,
           [candidate.userId],
         );
         const revision = revisionRow.rows[0]?.revision;

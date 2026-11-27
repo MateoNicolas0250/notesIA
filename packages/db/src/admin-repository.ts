@@ -1,3 +1,4 @@
+import type { OperationalHealth } from "@notesia/observability";
 import type { Pool, PoolClient } from "pg";
 import { type AdminAuditAction, recordAdminAudit } from "./audit";
 import { revokeUserSecureSessions } from "./auth-secure-storage";
@@ -81,7 +82,15 @@ async function activeAdmins(client: PoolClient) {
   return Number(result.rows[0]?.count ?? 0);
 }
 
-export function createAdminRepository(pool: Pool, authSecret: string) {
+export function createAdminRepository(
+  pool: Pool,
+  authSecret: string,
+  /** Pregunta al worker en el momento; sin una forma de preguntarle, se muestra caído. */
+  readWorkerHealth: () => Promise<OperationalHealth["worker"]> = async () => ({
+    lastSeenAt: null,
+    seenRecently: false,
+  }),
+) {
   return {
     async listUsers(cursor: { createdAt: string; id: string } | null) {
       const result = await pool.query<{
@@ -119,11 +128,9 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
         version: number;
         createdAt: Date;
         updatedAt: Date;
-        displayName: string | null;
-        timeZone: string | null;
-        avatar: string | null;
+        timeZone: string;
+        avatar: string;
         onboardingCompletedAt: Date | null;
-        hasProfile: boolean;
         activities: number;
         completedActivities: number;
         commitments: number;
@@ -136,9 +143,8 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
            u.segundo_factor_habilitado AS "twoFactorEnabled",
            u.rol AS role, u.suspendido_en AS "suspendedAt", u.estado_version AS version,
            u.creado_en AS "createdAt", u.actualizado_en AS "updatedAt",
-           p.nombre AS "displayName", p.zona_horaria AS "timeZone", p.avatar,
-           p.configuracion_inicial_en AS "onboardingCompletedAt",
-           p.usuario_id IS NOT NULL AS "hasProfile",
+           u.zona_horaria AS "timeZone", u.avatar,
+           u.configuracion_inicial_en AS "onboardingCompletedAt",
            (SELECT count(*)::int FROM dominio.actividades a
             WHERE a.usuario_id = u.id AND a.eliminado_en IS NULL) AS activities,
            (SELECT count(*)::int FROM dominio.actividades a
@@ -152,7 +158,6 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
             WHERE d.usuario_id = u.id) AS "pushDevices",
            u.eliminacion_solicitada_en AS "deletionRequestedAt"
          FROM autenticacion.usuarios u
-         LEFT JOIN dominio.perfiles_usuario p ON p.usuario_id = u.id
          WHERE u.id = $1`,
         [userId],
       );
@@ -217,8 +222,8 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
       }
     },
     async systemHealth() {
-      const [push, recoveryMail, verificationMail, heartbeat, aiProviders, aiCost] =
-        await Promise.all([
+      const [push, recoveryMail, verificationMail, worker, aiProviders, aiCost] = await Promise.all(
+        [
           pool.query<QueueCounts>(
             // Un envío por aviso. Los agotados dejan de contarse a los 30 días.
             `SELECT count(*) FILTER (WHERE envio_estado = 'pending')::text AS pending,
@@ -250,11 +255,7 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
                AS "oldestReadyAt"
            FROM autenticacion.correos_autenticacion WHERE tipo = 'verification'`,
           ),
-          pool.query<{ lastSeenAt: Date; seenRecently: boolean }>(
-            `SELECT visto_en AS "lastSeenAt",
-             visto_en >= now() - interval '2 minutes' AS "seenRecently"
-           FROM dominio.latido_procesos WHERE id = true`,
-          ),
+          readWorkerHealth(),
           pool.query<AiProviderHealthRow>(
             `SELECT proveedor AS provider,
              count(*) FILTER (WHERE estado <> 'reserved')::text AS requests,
@@ -275,17 +276,15 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
            FROM dominio.uso_ia
            WHERE registrado_en >= now() - interval '15 minutes'`,
           ),
-        ]);
+        ],
+      );
       return {
         queues: {
           push: toQueueCounts(push.rows[0]),
           recoveryMail: toQueueCounts(recoveryMail.rows[0]),
           verificationMail: toQueueCounts(verificationMail.rows[0]),
         },
-        worker: {
-          lastSeenAt: heartbeat.rows[0]?.lastSeenAt?.toISOString() ?? null,
-          seenRecently: heartbeat.rows[0]?.seenRecently ?? false,
-        },
+        worker,
         ai: {
           windowMinutes: 15 as const,
           knownCostUsd: safeUsd(aiCost.rows[0]?.knownCostUsd),

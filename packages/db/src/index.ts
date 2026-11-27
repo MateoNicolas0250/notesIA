@@ -108,7 +108,3 @@ export {
   createVerificationMailRepository,
   type VerificationMailRepository,
 } from "./verification-mail-repository";
-export {
-  createWorkerHealthRepository,
-  type WorkerHealthRepository,
-} from "./worker-health-repository";

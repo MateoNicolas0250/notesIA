@@ -305,7 +305,6 @@ notesIA/
 
 ```mermaid
 erDiagram
-    USUARIO ||--|| PERFIL_USUARIO : tiene
     USUARIO ||--|| PREFERENCIAS_USUARIO : configura
     USUARIO ||--o{ ROL_USUARIO : posee
     USUARIO ||--o{ ACTIVIDAD : gestiona
@@ -432,7 +431,7 @@ sequenceDiagram
 
 ### 11.4 Plan automático implementado
 
-Después de completar el onboarding y definir al menos una regla de disponibilidad, el worker revisa un usuario cuando cambia `revisiones_planificacion`, falta un registro previo o comienza un nuevo día local. Calcula desde hoy hasta siete días, crea un borrador y lo aplica con `notify: false`.
+Después de completar el onboarding y definir al menos una regla de disponibilidad, el worker revisa un usuario cuando cambia su revisión de planificación (`usuarios.revision_planificacion`), no tiene un intento previo o comienza un nuevo día local. Calcula desde hoy hasta siete días, crea un borrador y lo aplica con `notify: false`.
 
 Esta conducta está implementada en `apps/worker/src/auto-planner.ts`, pero contradice el control explícito definido en `AGENTS.md`, `APP_CONTEXT.md` y ADR-0003. Se registra como desviación crítica en la sección 23.
 
@@ -589,15 +588,15 @@ Las rutas de auth, admin, IA, consentimiento, exportación y eliminación tienen
 
 | Grupo | Tablas representativas |
 |---|---|
-| Auth | `usuarios` (incluye el rol del panel y la solicitud de eliminación), `cuentas`, `almacen_seguro`, `segundos_factores`, `correos_autenticacion` (correos cifrados de verificación y recuperación) |
-| Perfil | `perfiles_usuario`, `preferencias_usuario`, `preferencias_avisos` |
+| Auth | `usuarios` (incluye el perfil, la revisión y el estado del planificador, el rol del panel y la solicitud de eliminación), `cuentas`, `almacen_seguro`, `segundos_factores`, `correos_autenticacion` (correos cifrados de verificación y recuperación) |
+| Preferencias | `preferencias_usuario` (incluye las de avisos) |
 | Trabajo | `actividades`, `subtareas` |
 | Horario | `eventos_calendario`, `reglas_disponibilidad` |
-| Planificación | `revisiones_planificacion`, `planes`, `bloques_plan`, `planificacion_automatica` |
+| Planificación | `planes`, `bloques_plan` |
 | IA | `configuracion_ia`, `uso_ia`, `sesiones_asistente` |
 | Avisos | `notificaciones` (incluye el estado del envío push), `dispositivos_push`, `anuncios` |
 | Privacidad/soporte | `documentos_privacidad`, `consentimientos`, `reportes` (con su historial de solo adición) |
-| Operación | `claves_idempotencia`, `auditoria`, `latido_procesos`, `configuracion_sistema` |
+| Operación | `claves_idempotencia`, `auditoria`, `configuracion_sistema` |
 
 ### 14.3 Restricciones destacadas
 
@@ -723,7 +722,7 @@ El worker también:
 - procesa eliminaciones vencidas;
 - reconcilia reservas de IA abandonadas;
 - purga sesiones, claves idempotentes, cuentas no verificadas, planes y avisos expirados;
-- actualiza su latido para el panel de salud.
+- responde su salud en `GET /health` (puerto 3101): solo estado y hora del último ciclo que encontró la base disponible.
 
 ## 19. Observabilidad
 
@@ -733,7 +732,7 @@ El worker también:
 - trazas entre API, PostgreSQL y worker mediante contexto persistido mínimo;
 - métricas HTTP por área, estado y duración;
 - salud de colas (envíos push y correos): pending, ready, in-flight, dead y antigüedad;
-- salud del worker por último latido;
+- salud del worker preguntada en el momento por la API (sin respuesta en 2 s o sin ciclo en 2 minutos, se muestra caído);
 - IA por proveedor: éxito, indisponibilidad, error, tokens, costo, promedio y p95;
 - alertas por worker ausente, backlog, dead letters, proveedor caído, tasa de error y costo;
 - webhook operativo firmado y deduplicable cuando se configura.
@@ -751,6 +750,7 @@ flowchart TB
     TLS -->|/v1| API[Contenedor API]
     API --> PG[(PostgreSQL producción)]
     WORKER[Contenedor worker] --> PG
+    API -->|GET /health| WORKER
     API --> PROVIDERS[Proveedores IA]
     WORKER --> SMTP[SMTP]
     WORKER --> FCM[FCM]
@@ -763,7 +763,7 @@ flowchart TB
 | Servicio | Imagen/entrada | Salud |
 |---|---|---|
 | API | `Dockerfile.api`, `bun dist/api/index.js` | `/v1/health` y `/v1/ready` |
-| Worker | `Dockerfile.worker`, `bun dist/worker/index.js` | latido en PostgreSQL |
+| Worker | `Dockerfile.worker`, `bun dist/worker/index.js` | `GET /health` en el puerto 3101, solo en la red interna |
 | Admin | `Dockerfile.admin`, Caddy y SPA | entrega HTTP estática |
 | PostgreSQL | externo/administrado | comprobado por readiness |
 
@@ -778,7 +778,7 @@ Variables obligatorias o condicionales:
 - IA: `AI_ENCRYPTION_KEY`;
 - push: `PUSH_ENCRYPTION_KEY`, `FCM_PROJECT_ID` y credencial de servicio;
 - eliminación: plazos y clave de auditoría aprobados;
-- operación: webhook, secreto, origen, intervalos y umbral de costo;
+- operación: webhook, secreto, origen, intervalos y umbral de costo; `WORKER_HEALTH_URL` en la API (obligatoria en producción para ver el worker) y `WORKER_HEALTH_HOST`/`WORKER_HEALTH_PORT` en el worker;
 - backup: `BACKUP_ENCRYPTION_KEY` fuera del repositorio.
 
 En producción, las migraciones se ejecutan desde el entorno local con las credenciales protegidas de `.pgpass`, después de verificar conexión, respaldo y propietario de la aplicación. Se prohíben `migrate:fresh`, `db:wipe`, seeders de demostración y rollback automático.

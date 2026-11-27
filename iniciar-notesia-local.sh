@@ -92,7 +92,8 @@ preflight() {
     fail "PostgreSQL local no responde. Inícialo con: sudo systemctl start postgresql"
 
   local port
-  for port in 3000 5173 8082; do
+  # 3101: salud del worker, que la API consulta (WORKER_HEALTH_PORT).
+  for port in 3000 5173 8082 "${WORKER_HEALTH_PORT:-3101}"; do
     port_is_open "$port" &&
       fail "El puerto $port ya está ocupado. Cierra la sesión local anterior de NotesIA."
   done
@@ -204,6 +205,7 @@ run_service() {
       ;;
     worker)
       info "Worker de avisos, correo y procesos diferidos"
+      info "Salud del worker: http://127.0.0.1:${WORKER_HEALTH_PORT:-3101}/health"
       run_and_hold "Worker" bun run dev:worker
       ;;
     admin)

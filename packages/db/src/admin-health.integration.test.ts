@@ -192,3 +192,17 @@ test("system health counts one push per notification and forgets old failed ones
     oldestReadyAt: expect.any(String),
   });
 });
+
+test("system health asks for the worker state and shows it as down without a way to ask", async () => {
+  const unconfigured = await createAdminRepository(runtime, "synthetic-auth-secret").systemHealth();
+  expect(unconfigured.worker).toEqual({ lastSeenAt: null, seenRecently: false });
+  let asked = 0;
+  const live = { lastSeenAt: "2026-01-01T00:00:00.000Z", seenRecently: true };
+  const repository = createAdminRepository(runtime, "synthetic-auth-secret", async () => {
+    asked++;
+    return live;
+  });
+  expect((await repository.systemHealth()).worker).toEqual(live);
+  expect((await repository.systemHealth()).worker).toEqual(live);
+  expect(asked).toBe(2);
+});

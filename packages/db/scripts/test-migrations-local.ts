@@ -1,10 +1,15 @@
-import { listMigrations, readMigration, withTemporaryDatabase } from "./migrations";
+import {
+  beginMigrationTransaction,
+  listMigrations,
+  readMigration,
+  withTemporaryDatabase,
+} from "./migrations";
 
 const files = listMigrations();
 
 await withTemporaryDatabase(async (testDb) => {
   try {
-    await testDb.query("BEGIN");
+    await beginMigrationTransaction(testDb);
     for (const file of files) await testDb.query(readMigration(file));
     const check = await testDb.query<{ tables: number }>(
       `select count(*)::integer as tables from information_schema.tables

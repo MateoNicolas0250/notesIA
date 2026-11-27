@@ -1,5 +1,5 @@
-// Lógica común de los ejecutores y las pruebas de migración: orden, suma de verificación,
-// tabla de control y base temporal. La transacción, el bloqueo y el rol los fija quien llama.
+// Lógica común de los ejecutores y las pruebas de migración: transacción, orden, suma de
+// verificación, tabla de control y base temporal. El bloqueo y el rol los fija quien llama.
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -37,6 +37,16 @@ export async function readAppliedMigrations(client: Client) {
   return new Map(existing.rows.map((row) => [row.version, row.checksum]));
 }
 
+/**
+ * Abre la transacción de las migraciones, siempre en READ COMMITTED aunque la base tenga otro
+ * valor predeterminado. En repetible, la primera consulta fija lo que se ve antes de que las
+ * migraciones bloqueen: lo confirmado mientras esperan quedaría fuera de las copias y se
+ * perdería al borrar la tabla de origen.
+ */
+export async function beginMigrationTransaction(client: Client) {
+  await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+}
+
 type ApplyOptions = {
   /** Última migración que se aplica; sin ella, todas las pendientes. */
   through?: string;
@@ -45,12 +55,17 @@ type ApplyOptions = {
   onApplied?: (file: string) => void;
 };
 
-/** Aplica en orden lo pendiente, dentro de la transacción abierta por quien llama. */
+/** Aplica en orden lo pendiente, dentro de la transacción de `beginMigrationTransaction`. */
 export async function applyPendingMigrations(
   client: Client,
   applied: Map<string, string>,
   options: ApplyOptions = {},
 ) {
+  const isolation = await client.query<{ level: string }>(
+    "SELECT current_setting('transaction_isolation') AS level",
+  );
+  if (isolation.rows[0]?.level !== "read committed")
+    throw new Error("Migrations require a read committed transaction");
   const files = listMigrations();
   if (options.through && !files.includes(options.through))
     throw new Error(`Unknown migration: ${options.through}`);

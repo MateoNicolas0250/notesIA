@@ -34,10 +34,9 @@ test("a completed activity does not receive a deadline notice selected earlier",
      VALUES ($1, 'Prueba avisos', $2, false)`,
     [userId, `notice-race-${userId}@example.test`],
   );
-  await pool.query(
-    "UPDATE dominio.perfiles_usuario SET zona_horaria = 'Etc/UTC' WHERE usuario_id = $1",
-    [userId],
-  );
+  await pool.query("UPDATE autenticacion.usuarios SET zona_horaria = 'Etc/UTC' WHERE id = $1", [
+    userId,
+  ]);
   await pool.query(
     `INSERT INTO dominio.actividades
      (id, usuario_id, tipo, titulo, prioridad, fecha_limite, minutos_estimados)
@@ -79,10 +78,9 @@ test("a deadline inside quiet hours is still recorded; only the push waits", asy
      VALUES ($1, 'Prueba silencio', $2, false)`,
     [quietChangeUserId, `quiet-change-${quietChangeUserId}@example.test`],
   );
-  await pool.query(
-    "UPDATE dominio.perfiles_usuario SET zona_horaria = 'Etc/UTC' WHERE usuario_id = $1",
-    [quietChangeUserId],
-  );
+  await pool.query("UPDATE autenticacion.usuarios SET zona_horaria = 'Etc/UTC' WHERE id = $1", [
+    quietChangeUserId,
+  ]);
   // Silencio de 11:00 a 13:00 y la entrega vence a las 12:30: antes, el aviso
   // se perdía porque el plazo pasaba antes de que terminara el silencio.
   await pool.query(
@@ -114,10 +112,9 @@ test("turning notices off before insertion suppresses the selected notice", asyn
      VALUES ($1, 'Prueba apagado', $2, false)`,
     [zoneChangeUserId, `off-change-${zoneChangeUserId}@example.test`],
   );
-  await pool.query(
-    "UPDATE dominio.perfiles_usuario SET zona_horaria = 'Etc/UTC' WHERE usuario_id = $1",
-    [zoneChangeUserId],
-  );
+  await pool.query("UPDATE autenticacion.usuarios SET zona_horaria = 'Etc/UTC' WHERE id = $1", [
+    zoneChangeUserId,
+  ]);
   await pool.query(
     `INSERT INTO dominio.actividades
      (id, usuario_id, tipo, titulo, prioridad, fecha_limite, minutos_estimados)
@@ -173,10 +170,9 @@ test("a superseded plan does not receive a block notice selected earlier", async
      VALUES ($1, 'Prueba bloque', $2, false)`,
     [blockUserId, `block-race-${blockUserId}@example.test`],
   );
-  await pool.query(
-    "UPDATE dominio.perfiles_usuario SET zona_horaria = 'Etc/UTC' WHERE usuario_id = $1",
-    [blockUserId],
-  );
+  await pool.query("UPDATE autenticacion.usuarios SET zona_horaria = 'Etc/UTC' WHERE id = $1", [
+    blockUserId,
+  ]);
   await pool.query(
     `INSERT INTO dominio.actividades
      (id, usuario_id, tipo, titulo, prioridad, fecha_limite, minutos_estimados)
@@ -184,7 +180,7 @@ test("a superseded plan does not receive a block notice selected earlier", async
     [blockActivityId, blockUserId],
   );
   const revision = await pool.query<{ value: string }>(
-    `SELECT revision::text AS value FROM dominio.revisiones_planificacion WHERE usuario_id = $1`,
+    `SELECT revision_planificacion::text AS value FROM autenticacion.usuarios WHERE id = $1`,
     [blockUserId],
   );
   await pool.query(
@@ -236,10 +232,9 @@ test("an evening run after completing a task only warns about the deadline", asy
        VALUES ($1, 'Prueba noche', $2, false)`,
       [eveningUserId, `evening-${eveningUserId}@example.test`],
     );
-    await pool.query(
-      "UPDATE dominio.perfiles_usuario SET zona_horaria = 'Etc/UTC' WHERE usuario_id = $1",
-      [eveningUserId],
-    );
+    await pool.query("UPDATE autenticacion.usuarios SET zona_horaria = 'Etc/UTC' WHERE id = $1", [
+      eveningUserId,
+    ]);
     await pool.query(
       `INSERT INTO dominio.actividades (id, usuario_id, tipo, titulo, prioridad)
        VALUES ($1,$2,'academic_task','Lectura','medium')`,

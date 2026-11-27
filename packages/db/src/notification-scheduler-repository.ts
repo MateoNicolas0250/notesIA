@@ -40,7 +40,7 @@ async function insertNotice(
       const eligibleSource =
         type === "deadline_reminder"
           ? `SELECT a.usuario_id FROM dominio.actividades a
-         JOIN dominio.preferencias_avisos notice ON notice.usuario_id = a.usuario_id
+         JOIN dominio.preferencias_usuario notice ON notice.usuario_id = a.usuario_id
          WHERE a.usuario_id = $2 AND a.id = $5 AND a.fecha_limite = $7
            AND a.fecha_limite > $8::timestamptz
            AND a.fecha_limite <= $8::timestamptz +
@@ -52,7 +52,7 @@ async function insertNotice(
             ? `SELECT b.usuario_id FROM dominio.bloques_plan b
            JOIN dominio.planes p ON p.usuario_id = b.usuario_id AND p.id = b.plan_id
            JOIN dominio.actividades a ON a.usuario_id = b.usuario_id AND a.id = b.actividad_id
-           JOIN dominio.preferencias_avisos notice ON notice.usuario_id = b.usuario_id
+           JOIN dominio.preferencias_usuario notice ON notice.usuario_id = b.usuario_id
            WHERE b.usuario_id = $2 AND b.id = $6 AND p.id = $4
              AND a.id = $5 AND b.inicia_en = $7 AND p.estado = 'active'
              AND b.inicia_en > $8::timestamptz
@@ -66,9 +66,11 @@ async function insertNotice(
         `WITH enabled AS (
        SELECT prefs.usuario_id, ${wantsPushSql("prefs")} AS push
        FROM dominio.preferencias_usuario prefs
-       JOIN dominio.perfiles_usuario profile ON profile.usuario_id = prefs.usuario_id
        WHERE prefs.usuario_id = $2 AND prefs.notificaciones_habilitadas
-       FOR SHARE OF prefs, profile
+       -- La cuenta no se bloquea aquí: es la fila de la revisión, y quien guarda una tarea
+       -- bloquea primero la tarea y después la cuenta. Bloquearla antes de la tarea daría un
+       -- bloqueo mutuo. El aviso solo la referencia.
+       FOR SHARE OF prefs
      ), eligible AS (
        ${eligibleSource}
      ), created AS (
@@ -105,8 +107,8 @@ async function insertNotice(
  * dentro del enfriamiento, sea del plan que sea. Devuelve cuántos creó y cuándo vence el primer
  * enfriamiento que retuvo uno, para volver a evaluar justo entonces.
  *
- * Quien llama ya bloqueó, en este orden, las preferencias, el perfil, la revisión de
- * planificación y el plan activo: así dos evaluaciones del mismo estudiante no avisan dos veces
+ * Quien llama ya bloqueó, en este orden, las preferencias, la cuenta (que guarda la revisión de
+ * planificación) y el plan activo: así dos evaluaciones del mismo estudiante no avisan dos veces
  * ni quedan en bloqueo mutuo con quien guarda.
  */
 export async function insertRiskAlerts(
@@ -120,7 +122,7 @@ export async function insertRiskAlerts(
         WHERE n.usuario_id = a.usuario_id AND n.actividad_id = a.id AND n.tipo = 'risk_alert')
          + notice.enfriamiento_riesgo_minutos * interval '1 minute' AS "cooldownEndsAt"
      FROM dominio.actividades a
-     JOIN dominio.preferencias_avisos notice ON notice.usuario_id = a.usuario_id
+     JOIN dominio.preferencias_usuario notice ON notice.usuario_id = a.usuario_id
      WHERE a.usuario_id = $1 AND a.id = ANY($2::uuid[])
        AND a.estado NOT IN ('completed','cancelled')
        AND a.eliminado_en IS NULL AND a.archivado_en IS NULL
@@ -158,14 +160,12 @@ export function createNotificationSchedulerRepository(pool: Pool) {
         `SELECT ${candidateColumns}, NULL::uuid AS "planId", NULL::uuid AS "blockId",
            a.fecha_limite AS "referenceAt"
          FROM dominio.actividades a
-         JOIN dominio.perfiles_usuario profile ON profile.usuario_id = a.usuario_id
          JOIN dominio.preferencias_usuario prefs ON prefs.usuario_id = a.usuario_id
-         JOIN dominio.preferencias_avisos notice ON notice.usuario_id = a.usuario_id
          WHERE prefs.notificaciones_habilitadas
            AND a.estado NOT IN ('completed','cancelled')
            AND a.eliminado_en IS NULL AND a.archivado_en IS NULL
            AND a.fecha_limite > $1 AND a.fecha_limite <=
-             $1::timestamptz + notice.anticipacion_plazo_minutos * interval '1 minute'
+             $1::timestamptz + prefs.anticipacion_plazo_minutos * interval '1 minute'
            AND NOT EXISTS (SELECT 1 FROM dominio.notificaciones n
              WHERE n.usuario_id = a.usuario_id AND n.tipo = 'deadline_reminder'
                AND n.actividad_id = a.id AND n.referencia_en = a.fecha_limite)
@@ -178,15 +178,13 @@ export function createNotificationSchedulerRepository(pool: Pool) {
          FROM dominio.bloques_plan b
          JOIN dominio.planes p ON p.id = b.plan_id AND p.usuario_id = b.usuario_id
          JOIN dominio.actividades a ON a.id = b.actividad_id AND a.usuario_id = b.usuario_id
-         JOIN dominio.perfiles_usuario profile ON profile.usuario_id = b.usuario_id
          JOIN dominio.preferencias_usuario prefs ON prefs.usuario_id = b.usuario_id
-         JOIN dominio.preferencias_avisos notice ON notice.usuario_id = b.usuario_id
          WHERE p.estado = 'active' AND prefs.notificaciones_habilitadas
           
            AND a.estado NOT IN ('completed','cancelled') AND a.eliminado_en IS NULL
            AND a.archivado_en IS NULL
            AND b.inicia_en > $1 AND b.inicia_en <=
-             $1::timestamptz + notice.anticipacion_bloque_minutos * interval '1 minute'
+             $1::timestamptz + prefs.anticipacion_bloque_minutos * interval '1 minute'
            AND NOT EXISTS (SELECT 1 FROM dominio.notificaciones n
              WHERE n.usuario_id = b.usuario_id AND n.tipo = 'block_reminder'
                AND n.bloque_id = b.id AND n.referencia_en = b.inicia_en)

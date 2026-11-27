@@ -146,11 +146,14 @@ export function createAccountDeletionRepository(
         await client.query("BEGIN");
         await client.query("SELECT pg_advisory_xact_lock(hashtext('notesia-admin-roles'))");
         const due = await client.query<{ userId: string; policyHash: Buffer }>(
-          // Sin bloquear la clave: lo que solo referencia la cuenta no hace que se salte.
+          // FOR UPDATE, como el borrado que sigue. La cuenta guarda la revisión de
+          // planificación: una escritura en curso que ya la referencia (su clave de
+          // idempotencia) la actualizará después. Con un bloqueo más débil las dos se esperarían
+          // entre sí; así esta vuelta salta la cuenta y la borra en la siguiente.
           `SELECT id AS "userId", eliminacion_politica_hash AS "policyHash"
            FROM autenticacion.usuarios
            WHERE eliminacion_estado = 'pending' AND eliminacion_ejecutar_en <= now()
-           ORDER BY eliminacion_ejecutar_en, id LIMIT 1 FOR NO KEY UPDATE SKIP LOCKED`,
+           ORDER BY eliminacion_ejecutar_en, id LIMIT 1 FOR UPDATE SKIP LOCKED`,
         );
         const userId = due.rows[0]?.userId;
         if (!userId) {

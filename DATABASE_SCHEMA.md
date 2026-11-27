@@ -22,13 +22,16 @@ El DDL de referencia se encuentra en `database/schema.sql`.
 
 | Tabla | Función |
 |---|---|
-| `usuarios` | Cuenta y estado, rol del panel y solicitud de eliminación. |
+| `usuarios` | Cuenta y estado, perfil, rol del panel, solicitud de eliminación y estado de la planificación. |
 | `credenciales_autenticacion` | Hash de contraseña de referencia. |
 | `sesiones_autenticacion` | Sesiones revocables. |
-| `perfiles_usuario` | Fuente de verdad del nombre visible, avatar, idioma y zona. |
-| `preferencias_usuario` | Jornada, sesiones, notificaciones e IA. |
+| `preferencias_usuario` | Límites de estudio, notificaciones, horas silenciosas y preferencias de avisos. |
 
 La migración 0077 retiró `roles_usuario` y `solicitudes_eliminacion`, que pasan a columnas de `autenticacion.usuarios`. Rol: `rol` (`admin`, `support` o NULL), `rol_version` (0 sin rol), `rol_asignado_en` (una sesión de administración anterior a esta fecha exige entrar de nuevo con segundo factor) y `rol_actualizado_en`. Eliminación: `eliminacion_estado` (`pending`, `blocked` o NULL), `eliminacion_motivo_bloqueo`, `eliminacion_politica_hash`, `eliminacion_solicitada_en` y `eliminacion_ejecutar_en`, todas vacías o la solicitud completa (CHECK), con índice parcial de pendientes. Better Auth no las declara en `additionalFields`, así que el registro y la actualización de usuario no pueden escribirlas ni devolverlas; la API tampoco expone la huella de la política. Quitar un rol lo deja en NULL y versión 0. La reversión recupera las dos tablas con sus valores actuales.
+
+La migración 0078 retiró `perfiles_usuario`, `revisiones_planificacion` y `planificacion_automatica`, que pasan a columnas de `autenticacion.usuarios`, y unió `preferencias_avisos` en `preferencias_usuario` (quedan 25 tablas). Perfil: `nombre`, `avatar` (obligatorio, con valor predeterminado), `idioma`, `zona_horaria`, `configuracion_inicial_en`, `perfil_version`, `perfil_creado_en` y `perfil_actualizado_en`. Planificación: `revision_planificacion` y `plan_automatico_revision`, `plan_automatico_fecha` y `plan_automatico_intentado_en`, las tres vacías (sin intentos) o completas. Preferencias de avisos: `anticipacion_plazo_minutos`, `anticipacion_bloque_minutos`, `enfriamiento_riesgo_minutos`, `avisos_version` y `avisos_actualizado_en`. Perfil, preferencias y avisos conservan versiones y fechas separadas. La revisión la avanzan los triggers de actividades, horas ocupadas, horario de estudio y límites de las preferencias, y un trigger `BEFORE UPDATE` de la cuenta al cambiar la zona horaria (el resto del perfil ya no la avanza); no cambia `actualizado_en`. Esa fila de la cuenta es el bloqueo del plan y del riesgo, con `FOR NO KEY UPDATE` para no detener a quien solo la referencia; por eso el borrado de cuentas toma `FOR UPDATE SKIP LOCKED` y el programador de avisos no la bloquea. La aplicación ya no puede borrar preferencias. La reversión recupera las cuatro tablas con sus valores actuales.
+
+La migración 0079 retiró `latido_procesos` (quedan 24 tablas): la API pregunta la salud al worker por HTTP. Además, `notesia_app` solo puede cambiar de `configuracion_ia` las columnas que no la identifican (no `clave`, `tipo` ni `id`).
 
 La migración 0076 unió `correos_recuperacion` y `correos_verificacion` en `autenticacion.correos_autenticacion`. `tipo` (`recovery` o `verification`) elige la clave de cifrado, por eso cada consulta de la cola, de reintentos y de salud filtra por él; el contenido se copia sin volver a cifrar. Solo la verificación exige `expira_en > creado_en` y un contenido de hasta 4096 bytes. La aplicación no puede borrar filas ni cambiar `tipo`. La reversión devuelve cada correo a su tabla.
 
@@ -46,7 +49,6 @@ La migración 0076 unió `correos_recuperacion` y `correos_verificacion` en `aut
 |---|---|
 | `actividades` | Tarea académica, examen, personal o rutina. |
 | `subtareas` | Desglose simple. |
-| `planificacion_automatica` | Última revisión y día que el worker ya planificó por estudiante. |
 
 La migración 0071 retiró el historial de actividades (`historial_actividades`) y el control de tiempo (`registros_tiempo`). Antes de borrarlos copia a cada actividad su último cambio y suma el tiempo registrado al avance de las tareas abiertas, sin bajarlo ni completarlas (regla y diferencias en `docs/LOCAL_DEVELOPMENT.md`). Lo demás queda solo en el respaldo; la reversión recupera las dos tablas vacías y conserva el avance.
 
@@ -103,7 +105,6 @@ La migración 0074 retiró la cola push (`envios_push`) y `bandeja_salida`. El e
 
 ```mermaid
 erDiagram
-    usuarios ||--|| perfiles_usuario : tiene
     usuarios ||--|| preferencias_usuario : configura
     usuarios ||--o{ actividades : gestiona
     actividades ||--o{ subtareas : contiene
@@ -141,13 +142,13 @@ El trabajo restante sale solo de `minutos_estimados` y `porcentaje_progreso`.
 
 ### Onboarding y plan automático
 
-`perfiles_usuario.configuracion_inicial_en` se marca al terminar la configuración inicial (franjas de estudio y horas ocupadas opcionales). Desde entonces el worker rehace y aplica el plan de hoy a 7 días cada vez que cambia `revisiones_planificacion.revision` o empieza un día nuevo, sin aviso `plan_applied`; `planificacion_automatica` guarda la revisión y el día ya planificados para no repetir el cálculo.
+`usuarios.configuracion_inicial_en` se marca al terminar la configuración inicial (franjas de estudio y horas ocupadas opcionales). Desde entonces el worker rehace y aplica el plan de hoy a 7 días cada vez que cambia `usuarios.revision_planificacion` o empieza un día nuevo, sin aviso `plan_applied`; las columnas `plan_automatico_*` guardan la revisión y el día ya planificados para no repetir el cálculo.
 
 ### Perfil, nombre y avatar
 
-- `perfiles_usuario` es la fuente de verdad de `nombre` y `avatar`.
-- `usuarios.nombre` existe porque Better Auth lo exige; dos triggers lo mantienen igual a `perfiles_usuario.nombre` en ambas direcciones dentro de la misma transacción (con `IS DISTINCT FROM` para evitar ciclos).
-- `usuarios.avatar` solo transporta el avatar elegido al registrarse (campo adicional de Better Auth). `crear_perfil_usuario` lo copia al perfil y lo deja en `NULL`; ningún código lo escribe después.
+- `usuarios.nombre` y `usuarios.avatar` son la única copia del nombre visible y del avatar.
+- `avatar` es el único dato del perfil declarado en Better Auth (campo adicional, para elegirlo al registrarse). Las demás columnas del perfil, de la planificación, del rol y de la eliminación no se declaran: sus rutas no las leen ni las escriben.
+- Cada cuenta nueva recibe su fila de `preferencias_usuario` con los valores predeterminados.
 - `usuarios.imagen` es columna de Better Auth; la aplicación no la usa ni la escribe.
 - `usuarios.segundo_factor_habilitado` lo gestiona el plugin `twoFactor` de Better Auth; no se deriva de `segundos_factores` porque el plugin crea la fila sin verificar antes de habilitar y el método OTP habilita sin fila.
 
@@ -182,7 +183,7 @@ Contiene snapshot de título (`titulo_instantanea`) para conservar historial. Un
 - `provider`: `clave` es `openai`, `anthropic` o `deepseek`; lleva `id` (el afectado en la auditoría) y `clave_cifrada`, y ningún dato de uso.
 - `use`: `clave` es `assistant_chat` u `onboarding_setup`; `proveedor_clave` apunta a la fila de su proveedor y lleva modelo, límites y presupuesto; los precios pueden faltar. No lleva `id` ni clave.
 
-La DB guarda la API key como un sobre cifrado (AES-256-GCM con `AI_ENCRYPTION_KEY`, ligado al nombre del proveedor), nunca en texto. La aplicación puede leer, insertar y actualizar la tabla, no borrar.
+La DB guarda la API key como un sobre cifrado (AES-256-GCM con `AI_ENCRYPTION_KEY`, ligado al nombre del proveedor), nunca en texto. La aplicación puede leer, insertar y actualizar la tabla, no borrar; desde 0079 no puede cambiar `clave`, `tipo` ni `id`.
 
 El modelo se almacena como string configurable. No se hardcodea “latest”.
 

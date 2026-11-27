@@ -71,9 +71,7 @@ export function createAnnouncementRepository(pool: Pool) {
         let recipientId: string | null = null;
         if (input.recipientEmail) {
           const target = await client.query<{ id: string }>(
-            `SELECT u.id FROM autenticacion.usuarios u
-             JOIN dominio.perfiles_usuario p ON p.usuario_id = u.id
-             WHERE lower(u.correo) = lower($1)`,
+            `SELECT id FROM autenticacion.usuarios WHERE lower(correo) = lower($1)`,
             [input.recipientEmail],
           );
           if (!target.rows[0]) {
@@ -95,7 +93,6 @@ export function createAnnouncementRepository(pool: Pool) {
              SELECT prefs.usuario_id, ${wantsPushSql("prefs")} AS push
              FROM dominio.preferencias_usuario prefs
              JOIN autenticacion.usuarios u ON u.id = prefs.usuario_id
-             JOIN dominio.perfiles_usuario p ON p.usuario_id = prefs.usuario_id
              WHERE prefs.notificaciones_habilitadas
                AND ($2::uuid IS NOT NULL AND prefs.usuario_id = $2 OR $2::uuid IS NULL
                  AND u.suspendido_en IS NULL

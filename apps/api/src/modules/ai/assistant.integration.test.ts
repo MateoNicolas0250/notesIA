@@ -57,7 +57,7 @@ beforeAll(async () => {
       [id, `${id}@example.test`],
     );
   await seed.query(
-    "UPDATE dominio.perfiles_usuario SET zona_horaria = 'America/Guayaquil' WHERE usuario_id = $1",
+    "UPDATE autenticacion.usuarios SET zona_horaria = 'America/Guayaquil' WHERE id = $1",
     [userId],
   );
   const documentId = crypto.randomUUID();

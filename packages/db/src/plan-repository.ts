@@ -44,6 +44,14 @@ const headerColumns = `id, estado AS status, version, version_algoritmo AS "algo
   to_char(creado_en AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
     AS "cursorCreatedAt", aplicado_en AS "appliedAt"`;
 
+/**
+ * La revisión vive en la fila de la cuenta y sirve de bloqueo: quien cambie algo que la haga
+ * avanzar espera a que termine el plan. NO KEY UPDATE no detiene a quien solo referencia la
+ * cuenta (avisos, borradores, claves de idempotencia).
+ */
+const lockRevision = `select revision_planificacion::text as revision
+  from autenticacion.usuarios where id = $1 for no key update`;
+
 async function load(client: Pool | PoolClient, userId: string, id: string) {
   const plan = await client.query<PlanHeader>(
     `select ${headerColumns} from dominio.planes where usuario_id = $1 and id = $2`,
@@ -64,13 +72,9 @@ async function load(client: Pool | PoolClient, userId: string, id: string) {
 export function createPlanRepository(pool: Pool) {
   return {
     async getRevision(userId: string) {
-      await pool.query(
-        `insert into dominio.revisiones_planificacion (usuario_id) values ($1)
-         on conflict do nothing`,
-        [userId],
-      );
       const result = await pool.query<{ revision: string }>(
-        `select revision::text from dominio.revisiones_planificacion where usuario_id = $1`,
+        `select revision_planificacion::text as revision from autenticacion.usuarios
+         where id = $1`,
         [userId],
       );
       return result.rows[0]?.revision ?? "0";
@@ -141,11 +145,7 @@ export function createPlanRepository(pool: Pool) {
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
-        const revision = await client.query<{ revision: string }>(
-          `select revision::text from dominio.revisiones_planificacion
-           where usuario_id = $1 for update`,
-          [userId],
-        );
+        const revision = await client.query<{ revision: string }>(lockRevision, [userId]);
         const plan = await client.query<{
           version: number;
           status: string;
@@ -195,16 +195,7 @@ export function createPlanRepository(pool: Pool) {
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
-        await client.query(
-          `insert into dominio.revisiones_planificacion (usuario_id) values ($1)
-           on conflict do nothing`,
-          [userId],
-        );
-        const revision = await client.query<{ revision: string }>(
-          `select revision::text from dominio.revisiones_planificacion
-           where usuario_id = $1 for update`,
-          [userId],
-        );
+        const revision = await client.query<{ revision: string }>(lockRevision, [userId]);
         const plan = await client.query<PlanHeader>(
           `select ${headerColumns} from dominio.planes
            where usuario_id = $1 and id = $2 for update`,

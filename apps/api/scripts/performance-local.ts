@@ -151,10 +151,9 @@ try {
   from.setUTCDate(from.getUTCDate() + 1);
   const through = new Date(from.getTime() + 7 * 86400000);
   const deadline = new Date(from.getTime() + 5 * 86400000 + 12 * 3600000);
-  await pool.query(
-    "UPDATE dominio.perfiles_usuario SET zona_horaria = 'Etc/UTC' WHERE usuario_id = $1",
-    [userId],
-  );
+  await pool.query("UPDATE autenticacion.usuarios SET zona_horaria = 'Etc/UTC' WHERE id = $1", [
+    userId,
+  ]);
   await pool.query(
     `INSERT INTO dominio.reglas_disponibilidad
        (id, usuario_id, dia_semana, minuto_inicio, minuto_fin)

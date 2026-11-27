@@ -4,7 +4,11 @@ import {
   type DatabaseTargetIdentity,
   databaseTargetIdentitySql,
 } from "../src/local-database-guard";
-import { applyPendingMigrations, readAppliedMigrations } from "./migrations";
+import {
+  applyPendingMigrations,
+  beginMigrationTransaction,
+  readAppliedMigrations,
+} from "./migrations";
 
 const database = process.argv[2];
 const baseline = process.argv.includes("--baseline-existing");
@@ -20,7 +24,7 @@ try {
   if (!target.rows[0]) throw new Error("Migration target could not be identified");
   assertApprovedLocalDatabase(target.rows[0], database, process.env);
 
-  await client.query("BEGIN");
+  await beginMigrationTransaction(client);
   await client.query("SELECT pg_advisory_xact_lock(hashtext('notesia-local-migrations'))");
   // Tabla de control renombrada al español; conserva el historial ya registrado.
   await client.query(`DO $$ BEGIN

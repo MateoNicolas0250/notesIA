@@ -535,14 +535,13 @@ export function registerAdminRoutes(app: Hono, dependencies: Dependencies) {
         updatedAt: row.updatedAt.toISOString(),
         emailVerified: row.emailVerified,
         twoFactorEnabled: row.twoFactorEnabled,
-        profile: row.hasProfile
-          ? {
-              displayName: row.displayName ?? "",
-              timeZone: row.timeZone ?? "",
-              avatar: row.avatar ?? "",
-              onboardingCompleted: row.onboardingCompletedAt !== null,
-            }
-          : null,
+        // El perfil son columnas de la cuenta: toda cuenta lo tiene.
+        profile: {
+          displayName: row.name,
+          timeZone: row.timeZone,
+          avatar: row.avatar,
+          onboardingCompleted: row.onboardingCompletedAt !== null,
+        },
         counts: {
           activities: row.activities,
           completedActivities: row.completedActivities,

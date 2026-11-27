@@ -13,13 +13,17 @@ import {
   createPrivacyRepository,
   createRecoveryMailRepository,
   createSecureStorage,
-  createWorkerHealthRepository,
 } from "@notesia/db";
 import { Hono } from "hono";
 import { Client, Pool } from "pg";
+import {
+  createWorkerHealthServer,
+  type WorkerHealthServer,
+} from "../../../../worker/src/health-server";
 import { createApp } from "../../app";
 import { createAuth } from "../../auth/create-auth";
 import { acceptCurrentDocuments } from "../../test-consent";
+import { createWorkerHealthProbe } from "../../worker-health";
 import { registerAccountDeletionRoutes } from "../account-deletion/routes";
 import { createAiGateway } from "../ai/gateway";
 import { createAiKeyCipher } from "../ai/key-cipher";
@@ -48,6 +52,9 @@ let authSecret: string;
 let adminRateAt = new Date();
 let app: ReturnType<typeof createApp>;
 let deletions: AccountDeletionRepository;
+// El worker real, sin su bucle: solo su dirección de salud, con un reloj que la prueba mueve.
+const workerClock = { offsetMs: 0 };
+let worker: WorkerHealthServer;
 const outboundAi: { url: string; body: unknown }[] = [];
 
 beforeAll(async () => {
@@ -81,6 +88,11 @@ beforeAll(async () => {
     { graceDays: 1, auditRetentionDays: 365, auditKey: crypto.getRandomValues(Buffer.alloc(32)) },
     authSecret,
   );
+  worker = createWorkerHealthServer({
+    hostname: "127.0.0.1",
+    port: 0,
+    now: () => new Date(Date.now() + workerClock.offsetMs),
+  });
   const ai = createAiRepository(authPool);
   const aiKeyCipher = createAiKeyCipher(crypto.getRandomValues(new Uint8Array(32)).toBase64());
   // Un proveedor falso: responde como el chat o como la configuración inicial, según el caso.
@@ -119,14 +131,17 @@ beforeAll(async () => {
     undefined,
     undefined,
     undefined,
-    undefined,
     {
       getSession: (headers) => created.auth.api.getSession({ headers }),
       privacy: createPrivacyRepository(authPool),
     },
     {
       getSession: (headers) => created.auth.api.getSession({ headers }),
-      admin: createAdminRepository(authPool, authSecret),
+      admin: createAdminRepository(
+        authPool,
+        authSecret,
+        createWorkerHealthProbe(`http://127.0.0.1:${worker.port}/health`),
+      ),
       rateLimiter: createAdminRateLimiter(authPool, authSecret, () => adminRateAt),
       verifyPassword: async (headers, password) => {
         try {
@@ -172,6 +187,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  worker?.stop();
   await authPool?.end();
   await seed?.end();
   if (admin) {
@@ -443,16 +459,16 @@ test("only an administrator can publish documents and each action is audited", a
   });
   expect(healthText).not.toContain(actorId as string);
   expect(healthText).not.toContain("synthetic");
-  await createWorkerHealthRepository(authPool).beat();
-  const withHeartbeat = await app.request(healthPath, { headers: { cookie: adminCookie } });
-  expect(await withHeartbeat.json()).toMatchObject({
+  worker.beat();
+  const aliveWorker = await app.request(healthPath, { headers: { cookie: adminCookie } });
+  expect(await aliveWorker.json()).toMatchObject({
     worker: { lastSeenAt: expect.any(String), seenRecently: true },
   });
-  await seed.query(
-    "UPDATE dominio.latido_procesos SET visto_en = now() - interval '3 minutes' WHERE id = true",
-  );
-  const oldHeartbeat = await app.request(healthPath, { headers: { cookie: adminCookie } });
-  expect(await oldHeartbeat.json()).toMatchObject({ worker: { seenRecently: false } });
+  workerClock.offsetMs = -3 * 60_000;
+  worker.beat();
+  workerClock.offsetMs = 0;
+  const staleWorker = await app.request(healthPath, { headers: { cookie: adminCookie } });
+  expect(await staleWorker.json()).toMatchObject({ worker: { seenRecently: false } });
   const id = crypto.randomUUID();
   const draft = { id, type: "privacy", language: "en", version: 1, content: "Approved test text" };
   const noOrigin = await post("/v1/admin/privacy-documents", adminCookie, draft);
@@ -1078,7 +1094,7 @@ test("only an administrator can publish documents and each action is audited", a
   );
 
   await seed.query(
-    `UPDATE dominio.preferencias_avisos SET anticipacion_plazo_minutos = 120
+    `UPDATE dominio.preferencias_usuario SET anticipacion_plazo_minutos = 120
      WHERE usuario_id = $1`,
     [actorId],
   );
@@ -1448,9 +1464,10 @@ test("deletion request, cancellation and due purge isolate users and revoke sess
   ).toEqual([{ id: ruleB }]);
   expect(
     (
-      await seed.query(`SELECT usuario_id FROM dominio.perfiles_usuario WHERE usuario_id = $1`, [
-        idA,
-      ])
+      await seed.query(
+        `SELECT usuario_id FROM dominio.preferencias_usuario WHERE usuario_id = $1`,
+        [idA],
+      )
     ).rowCount,
   ).toBe(0);
   const adminAudit = await seed.query<{ actorId: string; targetId: string }>(

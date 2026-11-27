@@ -37,10 +37,9 @@ test("the worker plans automatically after onboarding and replans when data chan
      VALUES ($1, 'Prueba plan automático', $2, false)`,
     [userId, `auto-plan-${userId}@example.test`],
   );
-  await pool.query(
-    "UPDATE dominio.perfiles_usuario SET zona_horaria = 'Etc/UTC' WHERE usuario_id = $1",
-    [userId],
-  );
+  await pool.query("UPDATE autenticacion.usuarios SET zona_horaria = 'Etc/UTC' WHERE id = $1", [
+    userId,
+  ]);
   // Lunes a viernes de 15:00 a 18:00.
   for (const weekday of [1, 2, 3, 4, 5])
     await pool.query(
@@ -60,7 +59,7 @@ test("the worker plans automatically after onboarding and replans when data chan
   // Sin onboarding terminado no se planifica.
   expect((await planner.processOne(now, userId)).kind).toBe("empty");
   await pool.query(
-    "UPDATE dominio.perfiles_usuario SET configuracion_inicial_en = now() WHERE usuario_id = $1",
+    "UPDATE autenticacion.usuarios SET configuracion_inicial_en = now() WHERE id = $1",
     [userId],
   );
 

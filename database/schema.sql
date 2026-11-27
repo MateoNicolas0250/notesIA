@@ -59,6 +59,22 @@ CREATE TABLE usuarios (
   eliminacion_politica_hash bytea CHECK (octet_length(eliminacion_politica_hash) = 32),
   eliminacion_solicitada_en timestamptz,
   eliminacion_ejecutar_en timestamptz CHECK (eliminacion_ejecutar_en > eliminacion_solicitada_en),
+  -- Perfil, con su propia versión y sus fechas.
+  nombre varchar(120) NOT NULL,
+  avatar text NOT NULL DEFAULT 'avatar-coffee-cup' CHECK (avatar ~ '^[a-z0-9-]{1,60}$'),
+  idioma varchar(16) NOT NULL DEFAULT 'es' CHECK (idioma IN ('es', 'en')),
+  zona_horaria varchar(64) NOT NULL DEFAULT 'Etc/UTC',
+  configuracion_inicial_en timestamptz,
+  perfil_version integer NOT NULL DEFAULT 1 CHECK (perfil_version > 0),
+  perfil_creado_en timestamptz NOT NULL DEFAULT now(),
+  perfil_actualizado_en timestamptz NOT NULL DEFAULT now(),
+  -- Revisión de planificación (también es el bloqueo del plan) y último intento automático.
+  revision_planificacion bigint NOT NULL DEFAULT 0 CHECK (revision_planificacion >= 0),
+  plan_automatico_revision bigint,
+  plan_automatico_fecha date,
+  plan_automatico_intentado_en timestamptz,
+  CHECK (num_nulls(plan_automatico_revision, plan_automatico_fecha,
+    plan_automatico_intentado_en) IN (0, 3)),
   CHECK (
     (rol IS NULL AND rol_version = 0 AND num_nulls(rol_asignado_en, rol_actualizado_en) = 2)
     OR (rol IS NOT NULL AND rol_version > 0
@@ -99,19 +115,6 @@ CREATE TABLE sesiones_autenticacion (
 CREATE INDEX sesiones_autenticacion_activas_idx
   ON sesiones_autenticacion (usuario_id, expira_en) WHERE revocado_en IS NULL;
 
-CREATE TABLE perfiles_usuario (
-  usuario_id uuid PRIMARY KEY REFERENCES usuarios(id) ON DELETE CASCADE,
-  nombre varchar(120) NOT NULL,
-  nombres varchar(80),
-  apellidos varchar(80),
-  fecha_nacimiento date,
-  url_avatar text,
-  idioma varchar(16) NOT NULL DEFAULT 'es-EC',
-  zona_horaria varchar(64) NOT NULL DEFAULT 'America/Guayaquil',
-  creado_en timestamptz NOT NULL DEFAULT now(),
-  actualizado_en timestamptz NOT NULL DEFAULT now()
-);
-
 CREATE TABLE preferencias_usuario (
   usuario_id uuid PRIMARY KEY REFERENCES usuarios(id) ON DELETE CASCADE,
   semana_inicia_en smallint NOT NULL DEFAULT 1 CHECK (semana_inicia_en BETWEEN 0 AND 6),
@@ -128,6 +131,15 @@ CREATE TABLE preferencias_usuario (
   fin_horas_silencio time,
   ia_habilitada boolean NOT NULL DEFAULT false,
   analitica_habilitada boolean NOT NULL DEFAULT true,
+  -- Anticipación y enfriamiento de los avisos, con su propia versión y fecha.
+  anticipacion_plazo_minutos integer NOT NULL DEFAULT 1440
+    CHECK (anticipacion_plazo_minutos BETWEEN 15 AND 10080),
+  anticipacion_bloque_minutos integer NOT NULL DEFAULT 15
+    CHECK (anticipacion_bloque_minutos BETWEEN 5 AND 120),
+  enfriamiento_riesgo_minutos integer NOT NULL DEFAULT 1440
+    CHECK (enfriamiento_riesgo_minutos BETWEEN 60 AND 10080),
+  avisos_version integer NOT NULL DEFAULT 1 CHECK (avisos_version > 0),
+  avisos_actualizado_en timestamptz NOT NULL DEFAULT now(),
   creado_en timestamptz NOT NULL DEFAULT now(),
   actualizado_en timestamptz NOT NULL DEFAULT now(),
   CHECK (hora_fin_dia > hora_inicio_dia),
@@ -566,10 +578,6 @@ FOR EACH ROW EXECUTE FUNCTION establecer_actualizado_en_y_version('versioned');
 
 CREATE TRIGGER credenciales_autenticacion_actualizado_trg
 BEFORE UPDATE ON credenciales_autenticacion
-FOR EACH ROW EXECUTE FUNCTION establecer_actualizado_en_y_version('plain');
-
-CREATE TRIGGER perfiles_usuario_actualizado_trg
-BEFORE UPDATE ON perfiles_usuario
 FOR EACH ROW EXECUTE FUNCTION establecer_actualizado_en_y_version('plain');
 
 CREATE TRIGGER preferencias_usuario_actualizado_trg

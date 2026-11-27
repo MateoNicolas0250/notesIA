@@ -45,7 +45,7 @@ export function createAiContextRepository(pool: Pool) {
     /** Zona horaria del perfil, para que el asistente entienda "mañana a las 10". */
     async assistantTimeZone(userId: string) {
       const result = await pool.query<{ timeZone: string | null }>(
-        `SELECT zona_horaria AS "timeZone" FROM dominio.perfiles_usuario WHERE usuario_id = $1`,
+        `SELECT zona_horaria AS "timeZone" FROM autenticacion.usuarios WHERE id = $1`,
         [userId],
       );
       return result.rows[0]?.timeZone ?? null;

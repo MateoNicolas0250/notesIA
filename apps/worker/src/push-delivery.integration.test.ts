@@ -57,10 +57,9 @@ async function createStudent(tokens: string[], push = true) {
      VALUES ($1, 'Prueba push', $2, false)`,
     [userId, email],
   );
-  await pool.query(
-    "UPDATE dominio.perfiles_usuario SET zona_horaria = 'Etc/UTC' WHERE usuario_id = $1",
-    [userId],
-  );
+  await pool.query("UPDATE autenticacion.usuarios SET zona_horaria = 'Etc/UTC' WHERE id = $1", [
+    userId,
+  ]);
   await pool.query(
     "UPDATE dominio.preferencias_usuario SET push_habilitado = $2 WHERE usuario_id = $1",
     [userId, push],

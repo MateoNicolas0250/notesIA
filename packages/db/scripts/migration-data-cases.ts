@@ -964,4 +964,108 @@ export const migrationDataCases: MigrationDataCase[] = [
       expect(Object.values(plain.rows[0] ?? {})).toEqual([null, 0, ...Array(7).fill(null)]);
     },
   },
+  {
+    name: "T12: el perfil y el planificador pasan a la cuenta y los avisos a las preferencias",
+    // Cada columna con un valor propio y las dos situaciones de cada estado: configuración
+    // inicial terminada y pendiente, planificador con un intento al día, con uno atrasado y sin
+    // ninguno, y enfriamientos menores y mayores que el predeterminado. El nombre del panel
+    // solo cambia desde el perfil.
+    seed: `
+      update dominio.perfiles_usuario set nombre = 'Admin Renombrado', avatar = 'avatar-fox',
+        version = 6, creado_en = '2025-12-31T01:02:03.000004Z',
+        actualizado_en = '2026-01-05T06:07:08.000009Z'
+      where usuario_id = 'a0000000-0000-4000-8000-000000000002';
+      update dominio.revisiones_planificacion set revision = 4321
+      where usuario_id = 'a0000000-0000-4000-8000-000000000002';
+      insert into dominio.planificacion_automatica (usuario_id, revision, fecha, intentado_en)
+      values ('a0000000-0000-4000-8000-000000000003', 999, '2025-11-30',
+        '2025-11-30T23:59:59.999999Z');
+      update dominio.preferencias_avisos set actualizado_en = '2026-01-04T04:05:06.000007Z',
+        enfriamiento_riesgo_minutos = 10080, anticipacion_plazo_minutos = 15,
+        anticipacion_bloque_minutos = 120, version = 11
+      where usuario_id = 'a0000000-0000-4000-8000-000000000002';
+    `,
+    removes: [
+      "dominio.perfiles_usuario",
+      "dominio.revisiones_planificacion",
+      "dominio.planificacion_automatica",
+      "dominio.preferencias_avisos",
+    ],
+    relocated: {
+      "dominio.perfiles_usuario": `
+        select id as usuario_id, nombre, idioma, zona_horaria, perfil_version as version,
+          perfil_creado_en as creado_en, perfil_actualizado_en as actualizado_en, avatar,
+          configuracion_inicial_en
+        from autenticacion.usuarios`,
+      "dominio.revisiones_planificacion": `
+        select id as usuario_id, revision_planificacion as revision
+        from autenticacion.usuarios`,
+      "dominio.planificacion_automatica": `
+        select id as usuario_id, plan_automatico_revision as revision,
+          plan_automatico_fecha as fecha, plan_automatico_intentado_en as intentado_en
+        from autenticacion.usuarios where plan_automatico_intentado_en is not null`,
+      "dominio.preferencias_avisos": `
+        select usuario_id, anticipacion_plazo_minutos, anticipacion_bloque_minutos,
+          enfriamiento_riesgo_minutos, avisos_version as version,
+          avisos_actualizado_en as actualizado_en
+        from dominio.preferencias_usuario`,
+    },
+    // El avatar de la cuenta deja de ser el transporte vacío del registro: es el del perfil.
+    // El resto de la cuenta, incluidos su nombre y actualizado_en, se compara tal cual.
+    intendedChanges: (expected, actual) => {
+      const avatars = new Map(
+        (actual["dominio.perfiles_usuario"]?.rows ?? []).map((row) => [row.usuario_id, row.avatar]),
+      );
+      for (const row of expected["autenticacion.usuarios"]?.rows ?? [])
+        row.avatar = avatars.get(row.id);
+    },
+    verify: async (db) => {
+      const planner = await db.query(
+        `select id::text, plan_automatico_revision::text as revision,
+           plan_automatico_fecha::text as day, avatar, nombre
+         from autenticacion.usuarios where id::text like 'a0000000-0000-4000-8000-00000000000%'
+         order by id`,
+      );
+      expect(planner.rows).toEqual([
+        {
+          id: "a0000000-0000-4000-8000-000000000001",
+          revision: "2",
+          day: "2026-01-08",
+          avatar: "avatar-owl",
+          nombre: "Estudiante Sintético",
+        },
+        {
+          id: "a0000000-0000-4000-8000-000000000002",
+          revision: null,
+          day: null,
+          avatar: "avatar-fox",
+          nombre: "Admin Renombrado",
+        },
+        {
+          id: "a0000000-0000-4000-8000-000000000003",
+          revision: "999",
+          day: "2025-11-30",
+          avatar: "avatar-coffee-cup",
+          nombre: "Baja Sintética",
+        },
+      ]);
+    },
+  },
+  {
+    name: "T13: el latido del worker deja de guardarse y se protege la configuración de IA",
+    // La semilla común ya deja una señal guardada. La configuración se compara entera en T5.
+    removes: ["dominio.latido_procesos"],
+    verify: async (db) => {
+      const columns = await db.query<{ column: string }>(
+        `select column_name as column from information_schema.column_privileges
+         where grantee = 'notesia_app' and table_schema = 'dominio'
+           and table_name = 'configuracion_ia' and privilege_type = 'UPDATE' order by 1`,
+      );
+      const protectedColumns = columns.rows.filter((row) =>
+        ["clave", "tipo", "id"].includes(row.column),
+      );
+      expect(protectedColumns).toEqual([]);
+      expect(columns.rows).toHaveLength(10);
+    },
+  },
 ];

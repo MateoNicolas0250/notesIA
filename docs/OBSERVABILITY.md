@@ -78,10 +78,23 @@ defecto: debe aprobarlo la persona responsable de la operación.
 
 Cuando están configurados `OPS_ALERT_WEBHOOK_URL`,
 `OPS_ALERT_WEBHOOK_SECRET` y `OPS_ALERT_SOURCE`, la API sondea estas señales junto
-con el latido y las colas. El webhook recibe solo códigos de alerta y, cuando
+con el estado del worker y las colas. El webhook recibe solo códigos de alerta y, cuando
 corresponde, el nombre acotado de la cola o proveedor. La entrega conserva firma
 HMAC, clave de idempotencia, notificación de resolución y repetición acotada. Las
 métricas agregadas completas quedan disponibles en la ruta administrativa.
+
+## Salud del worker
+
+El worker expone `GET /health` (por defecto `127.0.0.1:3101`; `WORKER_HEALTH_HOST` y
+`WORKER_HEALTH_PORT`). Responde 200 `ok` o 503 `stale` con la hora del último ciclo que
+encontró la base disponible; pasados dos minutos sin uno, deja de estar sano. No devuelve
+datos, versiones ni errores, y no debe publicarse fuera de la red interna.
+
+La API pregunta en el momento a `WORKER_HEALTH_URL`, con 2 segundos de espera y sin
+seguir redirecciones. Sin respuesta válida, el panel muestra el worker sin señal y la
+alerta `WORKER_UNAVAILABLE` se activa. En producción, sin esa variable la API funciona,
+pero siempre lo muestra así. Con varias réplicas, la dirección solo informa de la que
+conteste.
 
 ## Verificación y rollback
 

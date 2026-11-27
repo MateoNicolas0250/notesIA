@@ -17,8 +17,9 @@ const sections = [
   {
     name: "profile",
     sql: `SELECT nombre AS "displayName", idioma AS language,
-    zona_horaria AS "timeZone", version, creado_en AS "createdAt", actualizado_en AS "updatedAt"
-    FROM dominio.perfiles_usuario WHERE usuario_id = $1 ORDER BY usuario_id LIMIT $2 OFFSET $3`,
+    zona_horaria AS "timeZone", perfil_version AS version, perfil_creado_en AS "createdAt",
+    perfil_actualizado_en AS "updatedAt"
+    FROM autenticacion.usuarios WHERE id = $1 ORDER BY id LIMIT $2 OFFSET $3`,
   },
   {
     name: "preferences",
@@ -34,8 +35,8 @@ const sections = [
     sql: `SELECT anticipacion_plazo_minutos AS "deadlineLeadMinutes",
     anticipacion_bloque_minutos AS "blockLeadMinutes",
     enfriamiento_riesgo_minutos AS "riskCooldownMinutes",
-    version, actualizado_en AS "updatedAt"
-    FROM dominio.preferencias_avisos
+    avisos_version AS version, avisos_actualizado_en AS "updatedAt"
+    FROM dominio.preferencias_usuario
     WHERE usuario_id = $1 ORDER BY usuario_id LIMIT $2 OFFSET $3`,
   },
   {

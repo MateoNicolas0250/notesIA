@@ -36,10 +36,9 @@ export function createAutoPlanner(pool: Pool) {
 
   const remember = (userId: string, revision: string, today: string) =>
     pool.query(
-      `INSERT INTO dominio.planificacion_automatica (usuario_id, revision, fecha, intentado_en)
-       VALUES ($1, $2, $3, now())
-       ON CONFLICT (usuario_id) DO UPDATE SET revision = EXCLUDED.revision,
-         fecha = EXCLUDED.fecha, intentado_en = EXCLUDED.intentado_en`,
+      `UPDATE autenticacion.usuarios SET plan_automatico_revision = $2,
+         plan_automatico_fecha = $3, plan_automatico_intentado_en = now()
+       WHERE id = $1`,
       [userId, revision, today],
     );
 
@@ -47,23 +46,19 @@ export function createAutoPlanner(pool: Pool) {
     /** `onlyUserId` limita la búsqueda a un estudiante (para pruebas). */
     async processOne(now: Date = new Date(), onlyUserId: string | null = null) {
       const candidates = await pool.query<Candidate>(
-        `SELECT profile.usuario_id AS "userId", local_day.today::text AS today
-         FROM dominio.perfiles_usuario profile
+        `SELECT account.id AS "userId", local_day.today::text AS today
+         FROM autenticacion.usuarios account
          CROSS JOIN LATERAL (
-           SELECT timezone(profile.zona_horaria, $1::timestamptz)::date AS today
+           SELECT timezone(account.zona_horaria, $1::timestamptz)::date AS today
          ) local_day
-         LEFT JOIN dominio.revisiones_planificacion revision
-           ON revision.usuario_id = profile.usuario_id
-         LEFT JOIN dominio.planificacion_automatica auto
-           ON auto.usuario_id = profile.usuario_id
-         WHERE profile.configuracion_inicial_en IS NOT NULL
-           AND ($2::uuid IS NULL OR profile.usuario_id = $2)
+         WHERE account.configuracion_inicial_en IS NOT NULL
+           AND ($2::uuid IS NULL OR account.id = $2)
            AND EXISTS (SELECT 1 FROM dominio.reglas_disponibilidad rule
-             WHERE rule.usuario_id = profile.usuario_id AND rule.archivado_en IS NULL)
-           AND (auto.usuario_id IS NULL
-             OR auto.revision IS DISTINCT FROM coalesce(revision.revision, 0)
-             OR auto.fecha <> local_day.today)
-         ORDER BY auto.intentado_en NULLS FIRST, profile.usuario_id LIMIT 1`,
+             WHERE rule.usuario_id = account.id AND rule.archivado_en IS NULL)
+           AND (account.plan_automatico_intentado_en IS NULL
+             OR account.plan_automatico_revision IS DISTINCT FROM account.revision_planificacion
+             OR account.plan_automatico_fecha <> local_day.today)
+         ORDER BY account.plan_automatico_intentado_en NULLS FIRST, account.id LIMIT 1`,
         [now, onlyUserId],
       );
       const candidate = candidates.rows[0];

@@ -1,4 +1,8 @@
-import { readAuthMailConfig, readDeletionPolicy } from "@notesia/config";
+import {
+  readAuthMailConfig,
+  readDeletionPolicy,
+  readWorkerHealthListenConfig,
+} from "@notesia/config";
 import {
   createAccountDeletionRepository,
   createAiRepository,
@@ -9,7 +13,6 @@ import {
   createRecoveryMailRepository,
   createTracedPool,
   createVerificationMailRepository,
-  createWorkerHealthRepository,
   purgeExpiredSecureStorage,
   purgeOldNotifications,
   purgeOldPlans,
@@ -24,6 +27,7 @@ import { Pool } from "pg";
 import { createAuthSmtpSender } from "./auth-smtp";
 import { createAutoPlanner } from "./auto-planner";
 import { createFcmSender } from "./fcm";
+import { createWorkerHealthServer } from "./health-server";
 import { createRiskReassessment } from "./risk-reassessment";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -64,7 +68,7 @@ const deletion = deletionPolicy
 let nextAuditCleanup = 0;
 const idempotency = createIdempotencyRepository(pool);
 const ai = createAiRepository(pool);
-const workerHealth = createWorkerHealthRepository(pool);
+const health = createWorkerHealthServer(readWorkerHealthListenConfig(process.env));
 let nextStorageCleanup = 0;
 let nextAiReconciliation = 0;
 let running = true;
@@ -81,7 +85,9 @@ process.on("SIGINT", () => {
 while (running) {
   const started = performance.now();
   try {
-    await workerHealth.beat();
+    // Sin base no hay trabajo: la vuelta solo cuenta como sana si la base responde.
+    await pool.query("SELECT 1");
+    health.beat();
     const verificationResult =
       verification && mailSender
         ? await verification.processOne(mailSender.verification)
@@ -156,4 +162,5 @@ while (running) {
     await pause(5000);
   }
 }
+health.stop();
 await pool.end();

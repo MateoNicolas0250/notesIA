@@ -51,10 +51,9 @@ async function createStudent() {
      VALUES ($1, 'Prueba de riesgo', $2, false)`,
     [userId, `risk-worker-${userId}@example.test`],
   );
-  await pool.query(
-    "UPDATE dominio.perfiles_usuario SET zona_horaria = 'Etc/UTC' WHERE usuario_id = $1",
-    [userId],
-  );
+  await pool.query("UPDATE autenticacion.usuarios SET zona_horaria = 'Etc/UTC' WHERE id = $1", [
+    userId,
+  ]);
   await pool.query(
     `INSERT INTO dominio.reglas_disponibilidad
      (id, usuario_id, dia_semana, minuto_inicio, minuto_fin)
@@ -68,7 +67,7 @@ async function createStudent() {
     [activityId, userId, at("12:00:00")],
   );
   const revision = await pool.query<{ revision: string }>(
-    "SELECT revision::text FROM dominio.revisiones_planificacion WHERE usuario_id = $1",
+    "SELECT revision_planificacion::text AS revision FROM autenticacion.usuarios WHERE id = $1",
     [userId],
   );
   await pool.query(
@@ -322,7 +321,7 @@ test("la comprobación bloquea las preferencias antes que la revisión, como qui
     result = assessor.processOne(at("08:00:00"), userId).catch((error: Error) => error.message);
     await waitForBlocked(writer, 1);
     await writer.query(
-      "UPDATE dominio.revisiones_planificacion SET revision = revision + 1 WHERE usuario_id = $1",
+      "UPDATE autenticacion.usuarios SET revision_planificacion = revision_planificacion + 1 WHERE id = $1",
       [userId],
     );
     await writer.query("COMMIT");

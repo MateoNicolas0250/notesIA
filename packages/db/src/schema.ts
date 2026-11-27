@@ -20,18 +20,21 @@ export const authUsers = authSchema.table("usuarios", {
   id: uuid("id").primaryKey(),
 });
 
-export const userProfiles = domainSchema.table("perfiles_usuario", {
-  userId: uuid("usuario_id")
-    .primaryKey()
-    .references(() => authUsers.id, { onDelete: "cascade" }),
+/**
+ * El perfil son columnas de la cuenta, con su propia versión y sus fechas. `accountUpdatedAt` es
+ * la fecha de la cuenta, que solo cambia cuando cambia el nombre.
+ */
+export const userProfiles = authSchema.table("usuarios", {
+  userId: uuid("id").primaryKey(),
   displayName: text("nombre").notNull(),
   language: text("idioma").notNull().default("es"),
   timeZone: text("zona_horaria").notNull().default("Etc/UTC"),
   avatar: text("avatar").notNull().default("avatar-coffee-cup"),
   onboardingCompletedAt: timestamp("configuracion_inicial_en", { withTimezone: true }),
-  version: integer("version").notNull().default(1),
-  createdAt: timestamp("creado_en", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("actualizado_en", { withTimezone: true }).notNull().defaultNow(),
+  version: integer("perfil_version").notNull().default(1),
+  createdAt: timestamp("perfil_creado_en", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("perfil_actualizado_en", { withTimezone: true }).notNull().defaultNow(),
+  accountUpdatedAt: timestamp("actualizado_en", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const userPreferences = domainSchema.table("preferencias_usuario", {
@@ -45,17 +48,6 @@ export const userPreferences = domainSchema.table("preferencias_usuario", {
   pushNotificationsEnabled: boolean("push_habilitado").notNull().default(true),
   quietStartMinute: smallint("minuto_silencio_inicio").notNull().default(1320),
   quietEndMinute: smallint("minuto_silencio_fin").notNull().default(420),
-  version: integer("version").notNull().default(1),
-  updatedAt: timestamp("actualizado_en", { withTimezone: true }).notNull().defaultNow(),
-});
-
-export const notificationPreferences = domainSchema.table("preferencias_avisos", {
-  userId: uuid("usuario_id")
-    .primaryKey()
-    .references(() => authUsers.id, { onDelete: "cascade" }),
-  deadlineLeadMinutes: integer("anticipacion_plazo_minutos").notNull().default(1440),
-  blockLeadMinutes: integer("anticipacion_bloque_minutos").notNull().default(15),
-  riskCooldownMinutes: integer("enfriamiento_riesgo_minutos").notNull().default(1440),
   version: integer("version").notNull().default(1),
   updatedAt: timestamp("actualizado_en", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -152,13 +144,6 @@ export const availabilityRules = domainSchema.table("reglas_disponibilidad", {
   version: integer("version").notNull().default(1),
   archivedAt: timestamp("archivado_en", { withTimezone: true }),
   updatedAt: timestamp("actualizado_en", { withTimezone: true }).notNull().defaultNow(),
-});
-
-export const planningRevisions = domainSchema.table("revisiones_planificacion", {
-  userId: uuid("usuario_id")
-    .primaryKey()
-    .references(() => authUsers.id, { onDelete: "cascade" }),
-  revision: bigint("revision", { mode: "bigint" }).notNull().default(0n),
 });
 
 export const plans = domainSchema.table("planes", {

@@ -1,6 +1,6 @@
 # Reducir la base de datos de 51 a 22 tablas
 Rama `feature/reducir-bd-21` · entrega `ask-on-risk`, todo se acumula en esta rama y pasa junto a `main` al final (L18) · pronóstico 11 000–16 000 líneas cambiadas · pruebas: `bun run test` y las de cada app.
-Estado: T0–T9 y T11 guardadas; 29 tablas. Siguen T12 y T13 (bloque 2), T10 y la revisión final única (L38).
+Estado: 24 tablas (T0–T9 y T11–T13 guardadas). Revisión final de los bloques rápidos en curso; faltan T10, barrido de documentación y diagrama ER.
 
 ## Specs
 - **S1** Motivo: «Me acaban de decir que toca hacer más pequeña la bd»; «dicen que hay demasiadas tablas, que está muy grande la bd».
@@ -32,11 +32,11 @@ Cada tarea incluye migración (desde 0067), traspaso, pruebas, contratos y docum
 - [x] **T5** `configuracion_ia` y sugerencias · 38 · S3, S4, S6, S8 · alto · delegada (contexto largo) · commit `1373809`
 - [x] **T6** Tres tablas de riesgo y trabajo sin asignar; resolver los 2 fallos previos (L16) · 35 · S4, S6, S8 · alto · delegada (contexto largo) · commit `c37bf39`
 - [x] **T7** Cola push y bandeja de salida · 33 · S4, S6, S8 · alto · delegada (contexto largo) · commit `2172328`
-- [x] **T8** Historial de reportes en JSONB (sin UUID ni correos del personal hacia el estudiante) · 31 · S5 · medio · delegada, bloque 1 (L38) · commit PENDIENTE
-- [x] **T9** `correos_autenticacion` (`tipo` elige la clave de cifrado; sin DELETE) · 30 · S3 · medio · delegada, bloque 1 (L38) · commit PENDIENTE
-- [x] **T11** Rol y eliminación de cuenta en `usuarios` · 29 · S5, S6 · alto · delegada, bloque 1 (L38) · commit PENDIENTE
-- [ ] **T12** Perfil y estado del planificador en `usuarios`; unir preferencias en `preferencias_usuario` · 25 · S3, S6, S8 · alto
-- [ ] **T13** Latido por HTTP, verificación final de 22 y barrido de documentación (L25) · 24 · S3, S5 · medio
+- [x] **T8** Historial de reportes en JSONB (sin UUID ni correos del personal hacia el estudiante) · 31 · S5 · medio · delegada, bloque 1 (L38) · commit `72d0855`
+- [x] **T9** `correos_autenticacion` (`tipo` elige la clave de cifrado; sin DELETE) · 30 · S3 · medio · delegada, bloque 1 (L38) · commit `72d0855`
+- [x] **T11** Rol y eliminación de cuenta en `usuarios` · 29 · S5, S6 · alto · delegada, bloque 1 (L38) · commit `72d0855`
+- [x] **T12** Perfil y estado del planificador en `usuarios`; unir preferencias en `preferencias_usuario` · 25 · S3, S6, S8 · alto · delegada, bloque 2 (L38) · commit PENDIENTE
+- [x] **T13** Latido por HTTP, verificación final de 22 y barrido de documentación (L25) · 24 · S3, S5 · medio · delegada, bloque 2 (L38) · commit PENDIENTE
 - [ ] **T10** Documentos y consentimientos · 22 · S5 · alto · necesita los textos publicados · al final: falta autorizar los textos
 Orden obligatorio: T1 antes de T5 y T10; T2 antes de T4.
 
@@ -82,4 +82,5 @@ Orden obligatorio: T1 antes de T5 y T10; T2 antes de T4.
 - **L39** Bloque 1 (T8, T9, T11; escritor, unos 22 min): `0075`–`0077`; quedan 29 tablas. Cuentas por tarea en orden real: T8 31, T9 30, T11 29; luego T12 25, T13 24, T10 22. La sesión principal comprobó alcance, menciones a tablas retiradas y repitió datos 65/65, backend 201/0, móvil 35/35 y panel. Un solo commit para el bloque; para revertir: 0077, 0076, 0075 y desplegar `2172328`.
   **Para la revisión final (limitarla a los commits posteriores a `2172328`):** la eliminación vencida usa `SKIP LOCKED` sobre la cuenta y un cambio sin confirmar puede aplazarla un ciclo; la anonimización es `SECURITY DEFINER` (revisar excepción del disparador y orden de bloqueos); al crear un reporte la aplicación aún puede insertar un historial inicial arbitrario válido; el índice GIN cubre todo el historial; la protección de rol y eliminación depende de que Better Auth 1.7.5 ignore campos no declarados (rutas de segundo factor sin probar); sin comparación directa con la base anterior ni prueba confirmada de la exclusión del personal en anuncios; `notesia_app` ya no puede borrar reportes.
   **Huecos de pruebas conocidos y aplazados por el modo rápido:** semilla de filas ajustadas (L28), uso de IA desactivado y sin precios (L32), límite de 30 días del teléfono y `envio_intentos` (L36).
-
+- **L40** Bloque 2 (T12, T13; escritor, unos 33 min): `0078` y `0079`; quedan 24 tablas. En T12 **el código se escribió antes que las pruebas** (no se cumplió RED primero); sí se comprobó que quitar cada bloqueo hace fallar su prueba. La sesión principal comprobó alcance y repitió datos 77/77, backend 213/0, móvil 35/35 y panel. Diferencias: en el perfil solo la zona horaria avanza la revisión y una cuenta nueva empieza en 1; la app ya no puede borrar preferencias; el borrado de cuentas usa `FOR UPDATE SKIP LOCKED` y salta una cuenta con referencias en curso; si el worker no responde, `lastSeenAt` es null y con réplicas informa la que conteste. **Despliegue:** `WORKER_HEALTH_HOST` (127.0.0.1) y `WORKER_HEALTH_PORT` (3101); `Dockerfile.worker` usa 0.0.0.0 y `EXPOSE 3101` sin publicarlo; en producción definir `WORKER_HEALTH_URL`; lanzadores y `.env.example` actualizados, sin ejecutarlos. **Para la revisión final:** posible interbloqueo sin probar entre el borrado y escrituras en filas hijas o riesgo en otro worker; orden de bloqueos (incluidos reportes); 0078 y su reversión; permisos y exposición de `/health`; `update-user` directo de Better Auth cambia `avatar` sin subir la versión y `avatar: null` sin probar. Sin verificar: proceso real del worker, imágenes Docker, lanzadores, e2e, móvil.
+- **L41** La revisión final se hace ahora sobre los commits posteriores a `2172328`, sin esperar T10; T10 tendrá después una comprobación acotada. Barrido de documentación y `MODELO_ER.drawio` (desde el esquema final) después de T10; incluye `docs/AI_GATEWAY.md` (latido) y `ROL_USUARIO` en `DOCUMENTACION_SISTEMA.md`.

@@ -9,7 +9,11 @@
 // el dueño de todos los objetos, igual que en local. Sin contraseña en la URL,
 // pg la toma de ~/.pgpass.
 import { Client } from "pg";
-import { applyPendingMigrations, readAppliedMigrations } from "./migrations";
+import {
+  applyPendingMigrations,
+  beginMigrationTransaction,
+  readAppliedMigrations,
+} from "./migrations";
 
 const confirmed = process.argv[2];
 const url = process.env.MIGRATION_DATABASE_URL;
@@ -23,7 +27,7 @@ const client = new Client({ connectionString: url });
 
 try {
   await client.connect();
-  await client.query("BEGIN");
+  await beginMigrationTransaction(client);
   await client.query("SET LOCAL ROLE postgres");
   await client.query("SELECT pg_advisory_xact_lock(hashtext('notesia-migrations'))");
   await applyPendingMigrations(client, await readAppliedMigrations(client), {

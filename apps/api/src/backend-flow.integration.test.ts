@@ -110,7 +110,6 @@ beforeAll(async () => {
       now: () => fixedNow,
     },
     undefined,
-    undefined,
     {
       getSession,
       notifications: createNotificationRepository(runtime),

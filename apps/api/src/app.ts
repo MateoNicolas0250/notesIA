@@ -158,8 +158,6 @@ export function createApp(
   calendarEventDependencies?: CalendarEventDependencies,
   availabilityDependencies?: AvailabilityDependencies,
   planDependencies?: PlanDependencies,
-  // Hueco del registro de tiempo retirado: conserva la posición de los argumentos siguientes.
-  _retiredDependencies?: undefined,
   idempotencyDependencies?: IdempotencyDependencies,
   notificationDependencies?: NotificationDependencies,
   privacyDependencies?: PrivacyDependencies,

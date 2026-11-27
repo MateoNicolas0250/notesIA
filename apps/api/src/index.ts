@@ -2,6 +2,7 @@ import {
   readApiRuntimeConfig,
   readDeletionPolicy,
   readOperationalAlertConfig,
+  readWorkerHealthUrl,
 } from "@notesia/config";
 import {
   createAccountDeletionRepository,
@@ -47,6 +48,7 @@ import {
 import { createAiGateway } from "./modules/ai/gateway";
 import { createAiKeyCipher } from "./modules/ai/key-cipher";
 import { createOperationalMonitor } from "./operational-monitor";
+import { createWorkerHealthProbe } from "./worker-health";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
@@ -70,6 +72,7 @@ const operationalAlertConfig = readOperationalAlertConfig(process.env);
 const adminRepository = createAdminRepository(
   repositoryPool,
   process.env.BETTER_AUTH_SECRET as string,
+  createWorkerHealthProbe(readWorkerHealthUrl(process.env)),
 );
 const app = createApp(
   async () => {
@@ -111,7 +114,6 @@ const app = createApp(
     events: createCalendarEventRepository(repositoryPool),
     profiles: createProfileRepository(repositoryPool),
   },
-  undefined,
   {
     getSession,
     idempotency: createIdempotencyRepository(repositoryPool),

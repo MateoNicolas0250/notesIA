@@ -107,13 +107,13 @@ export function createPushDeliveryRepository(pool: Pool, cipher: PushTokenCipher
         },
         async () => {
           const current = await pool.query<DeliveryState>(
-            `SELECT profile.zona_horaria AS "timeZone",
+            `SELECT account.zona_horaria AS "timeZone",
            prefs.minuto_silencio_inicio AS "quietStartMinute",
            prefs.minuto_silencio_fin AS "quietEndMinute",
            prefs.notificaciones_habilitadas AS "notificationsEnabled",
            prefs.push_habilitado AS "pushNotificationsEnabled"
          FROM dominio.notificaciones n
-         JOIN dominio.perfiles_usuario profile ON profile.usuario_id = n.usuario_id
+         JOIN autenticacion.usuarios account ON account.id = n.usuario_id
          JOIN dominio.preferencias_usuario prefs ON prefs.usuario_id = n.usuario_id
          WHERE n.id = $1 AND n.usuario_id = $2 AND n.envio_intentos = $3
            AND n.envio_estado = 'sending'`,

@@ -223,7 +223,9 @@ function Invoke-Preflight {
     Fail "PostgreSQL local no responde en 127.0.0.1:5432. Inicia el servicio."
   }
 
-  foreach ($port in @(3000, 5173, 8082)) {
+  # 3101: salud del worker, que la API consulta (WORKER_HEALTH_PORT).
+  $workerHealthPort = if ($env:WORKER_HEALTH_PORT) { [int]$env:WORKER_HEALTH_PORT } else { 3101 }
+  foreach ($port in @(3000, 5173, 8082, $workerHealthPort)) {
     if (Test-PortOpen $port) {
       Fail "El puerto $port ya está ocupado. Cierra la sesión local anterior de NotesIA."
     }
@@ -336,6 +338,8 @@ function Invoke-Service {
       }
       "worker" {
         Write-Info "Worker de avisos, correo y procesos diferidos"
+        $healthPort = if ($env:WORKER_HEALTH_PORT) { $env:WORKER_HEALTH_PORT } else { "3101" }
+        Write-Info "Salud del worker: http://127.0.0.1:$healthPort/health"
         & bun run dev:worker
       }
       "admin" {

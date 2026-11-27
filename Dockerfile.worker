@@ -7,7 +7,10 @@ RUN bun build apps/worker/src/index.ts --target=bun --outdir dist/worker
 
 FROM oven/bun:1.3.14-slim
 WORKDIR /app
-ENV NODE_ENV=production
+# La API consulta la salud del worker por la red interna: GET /health en este puerto. No se
+# publica hacia fuera.
+ENV NODE_ENV=production WORKER_HEALTH_HOST=0.0.0.0 WORKER_HEALTH_PORT=3101
 COPY --from=build /app/dist/worker ./dist/worker
 USER bun
+EXPOSE 3101
 CMD ["bun", "dist/worker/index.js"]

@@ -34,6 +34,42 @@ export function readApiRuntimeConfig(env: NodeJS.ProcessEnv): ApiRuntimeConfig {
   };
 }
 
+const DEFAULT_WORKER_HEALTH_PORT = "3101";
+
+function workerHealthPort(env: NodeJS.ProcessEnv) {
+  const port = Number(env.WORKER_HEALTH_PORT || DEFAULT_WORKER_HEALTH_PORT);
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    throw new Error("WORKER_HEALTH_PORT must be a valid TCP port");
+  return port;
+}
+
+/** Dónde escucha el worker. Solo en la propia máquina mientras no se indique otra cosa. */
+export function readWorkerHealthListenConfig(env: NodeJS.ProcessEnv) {
+  const hostname = env.WORKER_HEALTH_HOST || "127.0.0.1";
+  if (hostname.length > 253 || !/^[a-zA-Z0-9.:-]+$/.test(hostname))
+    throw new Error("WORKER_HEALTH_HOST must be a hostname or IP address");
+  return { hostname, port: workerHealthPort(env) };
+}
+
+/**
+ * Dirección con la que la API pregunta al worker. Fuera de producción se supone en la misma
+ * máquina; en producción, sin configurar, es `null` y el worker se muestra caído.
+ */
+export function readWorkerHealthUrl(env: NodeJS.ProcessEnv): string | null {
+  const raw = env.WORKER_HEALTH_URL;
+  if (!raw)
+    return env.NODE_ENV === "production"
+      ? null
+      : `http://127.0.0.1:${workerHealthPort(env)}/health`;
+  let url: URL | null = null;
+  try {
+    url = new URL(raw);
+  } catch {}
+  if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password)
+    throw new Error("WORKER_HEALTH_URL must be an HTTP(S) URL without credentials");
+  return url.toString();
+}
+
 export function readAdminOrigin(env: NodeJS.ProcessEnv, apiBaseUrl: string): string {
   const raw = env.ADMIN_ORIGIN ?? apiBaseUrl;
   let url: URL;

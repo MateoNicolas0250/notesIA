@@ -52,7 +52,6 @@ const app = createApp(
   undefined,
   undefined,
   undefined,
-  undefined,
   {
     getSession,
     idempotency: {

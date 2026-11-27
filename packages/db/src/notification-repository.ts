@@ -32,11 +32,11 @@ const columns = `n.id, n.tipo AS type, n.plan_id AS "planId", n.reporte_id AS "r
     AS "cursorCreatedAt",
   coalesce(a.titulo, report.titulo) AS "activityTitle",
   announcement.titulo AS "announcementTitle", announcement.cuerpo AS "announcementBody",
-  coalesce(profile.zona_horaria, 'UTC') AS "timeZone"`;
+  coalesce(account.zona_horaria, 'UTC') AS "timeZone"`;
 const joins = `LEFT JOIN dominio.actividades a ON a.usuario_id = n.usuario_id AND a.id = n.actividad_id
   LEFT JOIN dominio.reportes report ON report.id = n.reporte_id
   LEFT JOIN dominio.anuncios announcement ON announcement.id = n.anuncio_id
-  LEFT JOIN dominio.perfiles_usuario profile ON profile.usuario_id = n.usuario_id`;
+  LEFT JOIN autenticacion.usuarios account ON account.id = n.usuario_id`;
 
 export function createNotificationRepository(pool: Pool) {
   const get = async (userId: string, id: string) => {

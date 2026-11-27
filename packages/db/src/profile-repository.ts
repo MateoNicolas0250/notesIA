@@ -11,13 +11,26 @@ type ProfileChanges = {
   version: number;
 };
 
+/** Lo que el perfil lee de la cuenta: nada más de esa fila sale de aquí. */
+const profile = {
+  userId: userProfiles.userId,
+  displayName: userProfiles.displayName,
+  language: userProfiles.language,
+  timeZone: userProfiles.timeZone,
+  avatar: userProfiles.avatar,
+  onboardingCompletedAt: userProfiles.onboardingCompletedAt,
+  version: userProfiles.version,
+  createdAt: userProfiles.createdAt,
+  updatedAt: userProfiles.updatedAt,
+};
+
 export function createProfileRepository(pool: Pool) {
   const db = drizzle({ client: pool });
 
   return {
     async get(userId: string) {
       const rows = await db
-        .select()
+        .select(profile)
         .from(userProfiles)
         .where(eq(userProfiles.userId, userId))
         .limit(1);
@@ -33,16 +46,19 @@ export function createProfileRepository(pool: Pool) {
           ...(changes.avatar ? { avatar: changes.avatar } : {}),
           version: sql`${userProfiles.version} + 1`,
           updatedAt: new Date(),
+          // En SET, las columnas todavía tienen el valor anterior.
+          accountUpdatedAt: sql`CASE WHEN ${userProfiles.displayName} IS DISTINCT FROM
+            ${changes.displayName} THEN now() ELSE ${userProfiles.accountUpdatedAt} END`,
         })
         .where(and(eq(userProfiles.userId, userId), eq(userProfiles.version, changes.version)))
-        .returning();
+        .returning(profile);
       return rows[0] ?? null;
     },
     /** Marca terminada la configuración inicial; repetirlo no cambia la fecha. */
     async completeOnboarding(userId: string) {
       await pool.query(
-        `UPDATE dominio.perfiles_usuario SET configuracion_inicial_en = now()
-         WHERE usuario_id = $1 AND configuracion_inicial_en IS NULL`,
+        `UPDATE autenticacion.usuarios SET configuracion_inicial_en = now()
+         WHERE id = $1 AND configuracion_inicial_en IS NULL`,
         [userId],
       );
       return this.get(userId);

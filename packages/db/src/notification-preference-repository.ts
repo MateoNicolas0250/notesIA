@@ -9,14 +9,14 @@ export type NotificationPreference = {
 };
 const columns = `anticipacion_plazo_minutos AS "deadlineLeadMinutes",
   anticipacion_bloque_minutos AS "blockLeadMinutes",
-  enfriamiento_riesgo_minutos AS "riskCooldownMinutes", version,
-  actualizado_en AS "updatedAt"`;
+  enfriamiento_riesgo_minutos AS "riskCooldownMinutes", avisos_version AS version,
+  avisos_actualizado_en AS "updatedAt"`;
 
 export function createNotificationPreferenceRepository(pool: Pool) {
   return {
     async get(userId: string) {
       const result = await pool.query<NotificationPreference>(
-        `SELECT ${columns} FROM dominio.preferencias_avisos WHERE usuario_id = $1`,
+        `SELECT ${columns} FROM dominio.preferencias_usuario WHERE usuario_id = $1`,
         [userId],
       );
       return result.rows[0] ?? null;
@@ -31,11 +31,11 @@ export function createNotificationPreferenceRepository(pool: Pool) {
       },
     ) {
       const result = await pool.query<NotificationPreference>(
-        `UPDATE dominio.preferencias_avisos SET
+        `UPDATE dominio.preferencias_usuario SET
           anticipacion_plazo_minutos = $2, anticipacion_bloque_minutos = $3,
-          enfriamiento_riesgo_minutos = $4, version = version + 1,
-          actualizado_en = now()
-         WHERE usuario_id = $1 AND version = $5 RETURNING ${columns}`,
+          enfriamiento_riesgo_minutos = $4, avisos_version = avisos_version + 1,
+          avisos_actualizado_en = now()
+         WHERE usuario_id = $1 AND avisos_version = $5 RETURNING ${columns}`,
         [
           userId,
           input.deadlineLeadMinutes,
