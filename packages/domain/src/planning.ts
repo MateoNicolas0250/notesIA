@@ -1,7 +1,7 @@
 import type { Interval } from "./availability";
 import { todayInTimeZone } from "./time";
 
-export const PLANNER_VERSION = "deterministic-v2";
+export const PLANNER_VERSION = "deterministic-v3";
 
 export type PlanningActivity = {
   id: string;
@@ -30,24 +30,17 @@ const priorityRank = { critical: 0, high: 1, medium: 2, low: 3 };
 const ceilMinute = (value: number) => Math.ceil(value / 60000) * 60000;
 const floorMinute = (value: number) => Math.floor(value / 60000) * 60000;
 
-export function remainingWorkMinutes(input: {
-  estimatedMinutes: number;
-  progressPercent: number;
-  loggedSeconds: number;
-}) {
+/** Lo que falta de la estimación según el avance de la actividad, redondeado hacia arriba. */
+export function remainingWorkMinutes(input: { estimatedMinutes: number; progressPercent: number }) {
   if (
     !Number.isInteger(input.estimatedMinutes) ||
     input.estimatedMinutes < 0 ||
     !Number.isInteger(input.progressPercent) ||
     input.progressPercent < 0 ||
-    input.progressPercent > 100 ||
-    !Number.isFinite(input.loggedSeconds) ||
-    input.loggedSeconds < 0
+    input.progressPercent > 100
   )
     throw new RangeError("Invalid work progress");
-  const byProgress = Math.ceil((input.estimatedMinutes * (100 - input.progressPercent)) / 100);
-  const byTime = Math.max(0, input.estimatedMinutes - Math.floor(input.loggedSeconds / 60));
-  return Math.min(byProgress, byTime);
+  return Math.ceil((input.estimatedMinutes * (100 - input.progressPercent)) / 100);
 }
 
 /** Pure, deterministic allocator. All input intervals are UTC and half open. */

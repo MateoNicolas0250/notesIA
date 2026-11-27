@@ -39,6 +39,26 @@ export type MigrationDataCase = {
   verify?: (db: Client) => Promise<void>;
 };
 
+/** Salto de versión de una tarea cuyo avance cambia 0071: supera los 100 cambios de la cola. */
+export const PROGRESS_VERSION_JUMP = 1000;
+/** Avance que deja 0071 en las tareas abiertas cuyo tiempo registrado iba por delante. */
+export const PROGRESS_FROM_TIME: Record<string, number> = {
+  "b1000000-0000-4000-8000-0000000000d2": 50, // de una serie y archivada: 30 de 60 min
+  "b1000000-0000-4000-8000-0000000000d4": 50, // examen de una serie: 45 de 90 min, avance previo 20 %
+  "b1000000-0000-4000-8000-0000000000d5": 99, // más tiempo que lo estimado: nunca se completa
+  "b1000000-0000-4000-8000-0000000000d9": 10, // dos registros de 90 s suman 3 min de 30
+  "b1000000-0000-4000-8000-0000000000da": 30, // 100 de 333 min: quedan 234, no menos de 233
+  "b1000000-0000-4000-8000-0000000000e1": 40, // otra cuenta: 40 de 100 min
+};
+/** Último cambio de cada actividad según su historial, que 0071 copia a la propia actividad. */
+export const LAST_MUTATIONS = [
+  ["b1000000-0000-4000-8000-000000000002", "b3000000-0000-4000-8000-000000000001", "completed"],
+  ["b1000000-0000-4000-8000-0000000000d1", "b3000000-0000-4000-8000-0000000000d2", "cancelled"],
+  ["b1000000-0000-4000-8000-0000000000d3", "b3000000-0000-4000-8000-0000000000d3", "deleted"],
+  // Su cambio más reciente es el de mayor id, aunque su fecha y su identificador sean menores.
+  ["b1000000-0000-4000-8000-0000000000d4", "b3000000-0000-4000-8000-0000000000a5", "started"],
+] as const;
+
 /** Título de la hora ocupada que reemplaza a un día futuro sin horas de estudio (0070). */
 export const BUSY_DAY_TITLE = "Día sin estudio";
 /** Zona de cada estudiante con un día futuro sin horas; cada uno recibe una hora ocupada. */
@@ -215,6 +235,116 @@ export const migrationDataCases: MigrationDataCase[] = [
           ultima_mutacion_id: null,
           version: 1,
         })),
+      );
+    },
+  },
+  {
+    name: "T4: se retiran el historial de actividades y el control de tiempo",
+    // Tareas que vinieron de una serie en cada estado que pidió la verificación de T3 (cancelada,
+    // archivada, eliminada y examen) y casos del traspaso del tiempo al avance. El cronómetro
+    // abierto de la semilla ocupa desde el 2026-01-08: los registros nuevos van antes.
+    seed: `
+      insert into dominio.actividades
+        (id, usuario_id, tipo, titulo, estado, prioridad, minutos_estimados, porcentaje_progreso,
+         archivado_en, eliminado_en, version, serie_id, ocurre_el) values
+        ('b1000000-0000-4000-8000-0000000000d1', 'a0000000-0000-4000-8000-000000000001',
+         'routine', 'Serie cancelada', 'cancelled', 'low', 60, 20, null, null, 3,
+         'b0000000-0000-4000-8000-000000000001', '2026-01-19'),
+        ('b1000000-0000-4000-8000-0000000000d2', 'a0000000-0000-4000-8000-000000000001',
+         'routine', 'Serie archivada', 'backlog', 'low', 60, 0, '2026-01-06T12:00:00Z', null, 2,
+         'b0000000-0000-4000-8000-000000000001', '2026-02-02'),
+        ('b1000000-0000-4000-8000-0000000000d3', 'a0000000-0000-4000-8000-000000000001',
+         'routine', 'Serie eliminada', 'planned', 'low', 60, 0, null, '2026-01-06T13:00:00Z', 2,
+         'b0000000-0000-4000-8000-000000000001', '2026-02-09'),
+        ('b1000000-0000-4000-8000-0000000000d4', 'a0000000-0000-4000-8000-000000000001',
+         'exam', 'Serie convertida en examen', 'in_progress', 'high', 90, 20, null, null, 3,
+         'b0000000-0000-4000-8000-000000000001', '2026-01-26');
+      insert into dominio.actividades
+        (id, usuario_id, tipo, titulo, estado, prioridad, minutos_estimados, porcentaje_progreso)
+      select ('b1000000-0000-4000-8000-0000000000' || entry.suffix)::uuid,
+        'a0000000-0000-4000-8000-000000000001', 'academic_task', entry.title, entry.state,
+        'medium', entry.estimate, entry.progress
+      from (values
+        ('d5', 'Más tiempo que lo estimado', 'in_progress', 45, 10),
+        ('d6', 'Avance por delante del tiempo', 'in_progress', 60, 80),
+        ('d8', 'Con tiempo y sin estimación', 'backlog', null, 0),
+        ('d9', 'Segundos sueltos', 'backlog', 30, 0),
+        ('da', 'Estimación larga', 'planned', 333, 0)
+      ) as entry (suffix, title, state, estimate, progress);
+      insert into dominio.actividades
+        (id, usuario_id, tipo, titulo, minutos_estimados) values
+        ('b1000000-0000-4000-8000-0000000000e1', 'a0000000-0000-4000-8000-000000000003',
+         'personal', 'De otra cuenta', 100);
+      insert into dominio.registros_tiempo
+        (id, usuario_id, actividad_id, origen, inicia_en, termina_en)
+      select ('b4000000-0000-4000-8000-0000000000' || entry.suffix)::uuid, activity.usuario_id,
+        activity.id, 'manual', entry.start, entry.start + entry.length
+      from (values
+        ('d1', 'd1', timestamptz '2026-01-02T01:00:00Z', interval '45 minutes'),
+        ('d2', 'd2', '2026-01-02T03:00:00Z', interval '30 minutes'),
+        ('d3', 'd3', '2026-01-02T05:00:00Z', interval '30 minutes'),
+        ('d4', 'd4', '2026-01-02T07:00:00Z', interval '45 minutes'),
+        ('51', 'd5', '2026-01-02T09:00:00Z', interval '40 minutes'),
+        ('52', 'd5', '2026-01-02T11:00:00Z', interval '25 minutes'),
+        ('d6', 'd6', '2026-01-02T13:00:00Z', interval '20 minutes'),
+        ('d8', 'd8', '2026-01-02T15:00:00Z', interval '30 minutes'),
+        ('91', 'd9', '2026-01-02T17:00:00Z', interval '90 seconds'),
+        ('92', 'd9', '2026-01-02T18:00:00Z', interval '90 seconds'),
+        ('da', 'da', '2026-01-02T19:00:00Z', interval '100 minutes'),
+        ('e1', 'e1', '2026-01-02T01:00:00Z', interval '40 minutes')
+      ) as entry (suffix, activity, start, length)
+      join dominio.actividades activity
+        on activity.id = ('b1000000-0000-4000-8000-0000000000' || entry.activity)::uuid;
+      -- Cada fila recibe un id mayor que la anterior: ese orden es el de los cambios.
+      insert into dominio.historial_actividades
+        (usuario_id, actividad_id, mutacion_id, tipo_evento, estado_anterior, estado_posterior,
+         progreso_anterior, progreso_posterior, creado_en)
+      select 'a0000000-0000-4000-8000-000000000001',
+        ('b1000000-0000-4000-8000-0000000000' || entry.activity)::uuid,
+        ('b3000000-0000-4000-8000-0000000000' || entry.mutation)::uuid, entry.type,
+        entry.before_state, entry.after_state, entry.before_progress, entry.after_progress,
+        entry.at::timestamptz
+      from (values
+        (1, 'd1', 'd1', 'progress_updated', 'backlog', 'in_progress', 0, 20, '2026-01-03T10:00:00Z'),
+        (2, 'd1', 'd2', 'cancelled', 'in_progress', 'cancelled', 20, 20, '2026-01-03T11:00:00Z'),
+        (3, 'd3', 'd3', 'deleted', 'planned', 'planned', 0, 0, '2026-01-06T13:00:00Z'),
+        (4, 'd4', 'f4', 'progress_updated', 'backlog', 'in_progress', 0, 20, '2026-01-06T12:00:00Z'),
+        (5, 'd4', 'a5', 'started', 'backlog', 'in_progress', 20, 20, '2026-01-06T11:00:00Z')
+      ) as entry (position, activity, mutation, type, before_state, after_state, before_progress,
+        after_progress, at)
+      order by entry.position;
+    `,
+    removes: ["dominio.historial_actividades", "dominio.registros_tiempo"],
+    // Solo cambian el avance (con su versión y fecha) y la revisión de planificación de quien
+    // tenía tareas abiertas con más tiempo que avance.
+    intendedChanges: (expected, actual) => {
+      const migrated = new Map(
+        (actual["dominio.actividades"]?.rows ?? []).map((row) => [row.id, row]),
+      );
+      const replans: Record<string, number> = {};
+      for (const row of expected["dominio.actividades"]?.rows ?? []) {
+        const progress = PROGRESS_FROM_TIME[String(row.id)];
+        if (progress === undefined) continue;
+        const updatedAt = migrated.get(row.id)?.actualizado_en;
+        expect(Date.parse(String(updatedAt))).toBeGreaterThan(
+          Date.parse(String(row.actualizado_en)),
+        );
+        row.porcentaje_progreso = progress;
+        row.version = Number(row.version) + PROGRESS_VERSION_JUMP;
+        row.actualizado_en = updatedAt;
+        replans[String(row.usuario_id)] = (replans[String(row.usuario_id)] ?? 0) + 1;
+      }
+      for (const row of expected["dominio.revisiones_planificacion"]?.rows ?? [])
+        row.revision = Number(row.revision) + (replans[String(row.usuario_id)] ?? 0);
+    },
+    verify: async (db) => {
+      const remembered = await db.query<{ id: string; mutation: string; type: string }>(
+        `select id, ultima_mutacion_id as mutation, ultima_mutacion_tipo as type
+         from dominio.actividades
+         where ultima_mutacion_id is not null or ultima_mutacion_tipo is not null order by id`,
+      );
+      expect(remembered.rows.map((row) => [row.id, row.mutation, row.type])).toEqual(
+        LAST_MUTATIONS.map((entry) => [...entry]),
       );
     },
   },

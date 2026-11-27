@@ -21,7 +21,6 @@ CREATE TYPE estado_plan AS ENUM ('draft', 'active', 'superseded', 'rejected', 'e
 CREATE TYPE motivo_generacion_plan AS ENUM ('manual', 'initial', 'activity_changed', 'availability_changed', 'risk_changed');
 CREATE TYPE estado_bloque_plan AS ENUM ('proposed', 'accepted', 'locked', 'in_progress', 'completed', 'skipped', 'cancelled');
 CREATE TYPE origen_bloque_plan AS ENUM ('user', 'engine', 'import');
-CREATE TYPE origen_registro_tiempo AS ENUM ('timer', 'manual', 'plan_block');
 CREATE TYPE nivel_riesgo AS ENUM ('low', 'medium', 'high');
 CREATE TYPE proveedor_ia AS ENUM ('openai', 'anthropic', 'deepseek');
 CREATE TYPE caso_uso_ia AS ENUM (
@@ -191,6 +190,11 @@ CREATE TABLE actividades (
   actualizado_en timestamptz NOT NULL DEFAULT now(),
   eliminado_en timestamptz,
   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+  -- Último cambio de estado, avance o eliminación: reconoce su reenvío sin conexión.
+  ultima_mutacion_id uuid,
+  ultima_mutacion_tipo text CHECK (ultima_mutacion_tipo IN
+    ('completed', 'reopened', 'cancelled', 'started', 'paused', 'progress_updated', 'deleted')),
+  CHECK ((ultima_mutacion_id IS NULL) = (ultima_mutacion_tipo IS NULL)),
   CHECK (fecha_limite IS NULL OR inicio_minimo IS NULL OR fecha_limite >= inicio_minimo),
   CHECK (estado <> 'completed' OR (porcentaje_progreso = 100 AND completado_en IS NOT NULL))
 );
@@ -218,19 +222,6 @@ CREATE TABLE subtareas (
 );
 CREATE INDEX subtareas_orden_idx
   ON subtareas (actividad_id, orden, creado_en);
-
-CREATE TABLE historial_actividades (
-  id bigserial PRIMARY KEY,
-  actividad_id uuid NOT NULL REFERENCES actividades(id) ON DELETE CASCADE,
-  usuario_id uuid NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
-  actor_usuario_id uuid REFERENCES usuarios(id) ON DELETE SET NULL,
-  tipo_evento varchar(80) NOT NULL,
-  datos_anteriores jsonb,
-  datos_posteriores jsonb,
-  creado_en timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX historial_actividades_reciente_idx
-  ON historial_actividades (actividad_id, creado_en DESC);
 
 CREATE TABLE reglas_disponibilidad (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -313,29 +304,6 @@ ALTER TABLE bloques_plan
     efectivo = true
     AND estado IN ('accepted', 'locked', 'in_progress')
   );
-
-CREATE TABLE registros_tiempo (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  usuario_id uuid NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
-  actividad_id uuid NOT NULL REFERENCES actividades(id) ON DELETE CASCADE,
-  bloque_plan_id uuid REFERENCES bloques_plan(id) ON DELETE SET NULL,
-  origen origen_registro_tiempo NOT NULL DEFAULT 'manual',
-  iniciado_en timestamptz NOT NULL,
-  finalizado_en timestamptz,
-  duracion_segundos integer CHECK (duracion_segundos IS NULL OR duracion_segundos >= 0),
-  nota varchar(500),
-  creado_en timestamptz NOT NULL DEFAULT now(),
-  actualizado_en timestamptz NOT NULL DEFAULT now(),
-  version integer NOT NULL DEFAULT 1 CHECK (version > 0),
-  CHECK (finalizado_en IS NULL OR finalizado_en >= iniciado_en),
-  CHECK ((finalizado_en IS NULL AND duracion_segundos IS NULL) OR finalizado_en IS NOT NULL)
-);
-CREATE UNIQUE INDEX registros_tiempo_uno_abierto_uq
-  ON registros_tiempo (usuario_id) WHERE finalizado_en IS NULL;
-CREATE INDEX registros_tiempo_actividad_idx
-  ON registros_tiempo (actividad_id, iniciado_en DESC);
-CREATE INDEX registros_tiempo_usuario_idx
-  ON registros_tiempo (usuario_id, iniciado_en DESC);
 
 CREATE TABLE evaluaciones_riesgo (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -659,10 +627,6 @@ FOR EACH ROW EXECUTE FUNCTION establecer_actualizado_en_y_version('plain');
 
 CREATE TRIGGER bloques_plan_actualizado_trg
 BEFORE UPDATE ON bloques_plan
-FOR EACH ROW EXECUTE FUNCTION establecer_actualizado_en_y_version('versioned');
-
-CREATE TRIGGER registros_tiempo_actualizado_trg
-BEFORE UPDATE ON registros_tiempo
 FOR EACH ROW EXECUTE FUNCTION establecer_actualizado_en_y_version('versioned');
 
 CREATE TRIGGER configuraciones_proveedor_ia_actualizado_trg

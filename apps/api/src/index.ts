@@ -28,7 +28,6 @@ import {
   createReportRepository,
   createRequestTransactionPool,
   createSubtaskRepository,
-  createTimeEntryRepository,
   createTracedPool,
 } from "@notesia/db";
 import {
@@ -108,18 +107,12 @@ const app = createApp(
     getSession,
     plans: createPlanRepository(repositoryPool),
     preferences: createPreferenceRepository(repositoryPool),
-    timeEntries: createTimeEntryRepository(repositoryPool),
     activities: createActivityRepository(repositoryPool),
     availability: createAvailabilityRepository(repositoryPool),
     events: createCalendarEventRepository(repositoryPool),
     profiles: createProfileRepository(repositoryPool),
   },
-  {
-    getSession,
-    timeEntries: createTimeEntryRepository(repositoryPool),
-    activities: createActivityRepository(repositoryPool),
-    profiles: createProfileRepository(repositoryPool),
-  },
+  undefined,
   {
     getSession,
     idempotency: createIdempotencyRepository(repositoryPool),

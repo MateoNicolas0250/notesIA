@@ -1,19 +1,20 @@
 import { expect, test } from "bun:test";
-import { createDraftPlan, remainingWorkMinutes } from "./planning";
+import { createDraftPlan, PLANNER_VERSION, remainingWorkMinutes } from "./planning";
 
-test("remaining work uses progress or logged time without subtracting both", () => {
-  expect(
-    remainingWorkMinutes({ estimatedMinutes: 120, progressPercent: 50, loggedSeconds: 1800 }),
-  ).toBe(60);
-  expect(
-    remainingWorkMinutes({ estimatedMinutes: 120, progressPercent: 50, loggedSeconds: 5400 }),
-  ).toBe(30);
-  expect(
-    remainingWorkMinutes({ estimatedMinutes: 120, progressPercent: 0, loggedSeconds: 3600 }),
-  ).toBe(60);
-  expect(() =>
-    remainingWorkMinutes({ estimatedMinutes: 120, progressPercent: 101, loggedSeconds: 0 }),
-  ).toThrow();
+test("remaining work comes only from the activity progress, rounded up", () => {
+  const remaining = (estimatedMinutes: number, progressPercent: number) =>
+    remainingWorkMinutes({ estimatedMinutes, progressPercent });
+  expect(remaining(120, 0)).toBe(120);
+  expect(remaining(120, 50)).toBe(60);
+  expect(remaining(333, 30)).toBe(234);
+  expect(remaining(45, 99)).toBe(1);
+  expect(remaining(120, 100)).toBe(0);
+  expect(() => remaining(120, 101)).toThrow();
+  expect(() => remaining(-1, 0)).toThrow();
+});
+
+test("the planner version changed because logged time no longer reduces remaining work", () => {
+  expect(PLANNER_VERSION).toBe("deterministic-v3");
 });
 
 const base = {

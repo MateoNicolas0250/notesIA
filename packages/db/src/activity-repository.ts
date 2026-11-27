@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, isNotNull, isNull, lt, notInArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
-import { activities, activityHistory } from "./schema";
+import { activities } from "./schema";
 
 type ActivityFields = {
   kind: "academic_task" | "exam" | "personal" | "routine";
@@ -19,6 +19,34 @@ type ListOptions = {
   status?: "backlog" | "planned" | "in_progress" | "completed" | "cancelled";
   dayBounds?: { startsAt: Date; endsAt: Date };
 };
+
+type MutationType = NonNullable<(typeof activities.$inferSelect)["lastMutationType"]>;
+
+/** Estados en los que puede quedar una tarea tras cada transición. */
+const transitionResults = {
+  completed: ["completed"],
+  cancelled: ["cancelled"],
+  started: ["in_progress"],
+  paused: ["backlog"],
+  reopened: ["backlog", "in_progress"],
+};
+
+/**
+ * La cola sin conexión reenvía el mismo cambio cuando no llegó la respuesta. Basta recordar el
+ * último de cada tarea, porque una repetición solo se acepta si la versión sigue siendo la que
+ * dejó ese cambio: cualquier otro posterior la sube. `null`: no es el último cambio y se trata
+ * como uno nuevo (con la versión anterior ya dará conflicto). `false`: reutiliza su
+ * identificador, pero ya no describe el estado actual.
+ */
+function replayOf(
+  current: typeof activities.$inferSelect,
+  input: { version: number; mutationId: string },
+  type: MutationType,
+) {
+  // PostgreSQL devuelve los identificadores en minúsculas.
+  if (current.lastMutationId !== input.mutationId.toLowerCase()) return null;
+  return current.lastMutationType === type && current.version === input.version + 1;
+}
 
 function sameInstant(left: Date | null, right: Date | null) {
   return left?.getTime() === right?.getTime();
@@ -221,21 +249,9 @@ export function createActivityRepository(pool: Pool) {
           .limit(1)
           .for("update");
         if (!current) return { kind: "not_found" as const };
-        const [replay] = await tx
-          .select({ activityId: activityHistory.activityId, eventType: activityHistory.eventType })
-          .from(activityHistory)
-          .where(
-            and(
-              eq(activityHistory.userId, userId),
-              eq(activityHistory.mutationId, input.mutationId),
-            ),
-          )
-          .limit(1);
-        if (replay) {
-          return replay.activityId === id &&
-            replay.eventType === "deleted" &&
-            current.deletedAt !== null &&
-            current.version === input.version + 1
+        const replay = replayOf(current, input, "deleted");
+        if (replay !== null) {
+          return replay && current.deletedAt !== null
             ? { kind: "replayed" as const }
             : { kind: "conflict" as const };
         }
@@ -245,6 +261,8 @@ export function createActivityRepository(pool: Pool) {
           .update(activities)
           .set({
             deletedAt: new Date(),
+            lastMutationId: input.mutationId,
+            lastMutationType: "deleted",
             version: sql`${activities.version} + 1`,
             updatedAt: new Date(),
           })
@@ -253,16 +271,6 @@ export function createActivityRepository(pool: Pool) {
         await tx.execute(
           sql`DELETE FROM dominio.notificaciones WHERE usuario_id = ${userId} AND actividad_id = ${id}`,
         );
-        await tx.insert(activityHistory).values({
-          userId,
-          activityId: id,
-          mutationId: input.mutationId,
-          eventType: "deleted",
-          beforeStatus: current.status,
-          afterStatus: current.status,
-          beforeProgress: current.progressPercent,
-          afterProgress: current.progressPercent,
-        });
         return { kind: "deleted" as const };
       });
     },
@@ -287,32 +295,11 @@ export function createActivityRepository(pool: Pool) {
           .for("update");
         if (!current) return { kind: "not_found" as const };
 
-        const [replay] = await tx
-          .select({
-            activityId: activityHistory.activityId,
-            eventType: activityHistory.eventType,
-            afterStatus: activityHistory.afterStatus,
-            afterProgress: activityHistory.afterProgress,
-          })
-          .from(activityHistory)
-          .where(
-            and(
-              eq(activityHistory.userId, userId),
-              eq(activityHistory.mutationId, input.mutationId),
-            ),
-          )
-          .limit(1);
-        if (replay) {
-          if (
-            replay.activityId === id &&
-            replay.eventType === input.eventType &&
-            current.version === input.version + 1 &&
-            current.status === replay.afterStatus &&
-            current.progressPercent === replay.afterProgress
-          ) {
-            return { kind: "replayed" as const, row: current };
-          }
-          return { kind: "conflict" as const };
+        const replay = replayOf(current, input, input.eventType);
+        if (replay !== null) {
+          return replay && transitionResults[input.eventType].includes(current.status)
+            ? { kind: "replayed" as const, row: current }
+            : { kind: "conflict" as const };
         }
 
         if (current.version !== input.version || current.archivedAt)
@@ -351,22 +338,13 @@ export function createActivityRepository(pool: Pool) {
             status,
             progressPercent,
             completedAt: input.eventType === "completed" ? new Date() : null,
+            lastMutationId: input.mutationId,
+            lastMutationType: input.eventType,
             version: sql`${activities.version} + 1`,
             updatedAt: new Date(),
           })
           .where(and(eq(activities.userId, userId), eq(activities.id, id)))
           .returning();
-
-        await tx.insert(activityHistory).values({
-          userId,
-          activityId: id,
-          mutationId: input.mutationId,
-          eventType: input.eventType,
-          beforeStatus: current.status,
-          afterStatus: status,
-          beforeProgress: current.progressPercent,
-          afterProgress: progressPercent,
-        });
         return { kind: "updated" as const, row: updated };
       });
     },
@@ -386,30 +364,11 @@ export function createActivityRepository(pool: Pool) {
           .limit(1)
           .for("update");
         if (!current) return { kind: "not_found" as const };
-        const [replay] = await tx
-          .select({
-            activityId: activityHistory.activityId,
-            eventType: activityHistory.eventType,
-            afterProgress: activityHistory.afterProgress,
-          })
-          .from(activityHistory)
-          .where(
-            and(
-              eq(activityHistory.userId, userId),
-              eq(activityHistory.mutationId, input.mutationId),
-            ),
-          )
-          .limit(1);
-        if (replay) {
-          if (
-            replay.activityId === id &&
-            replay.eventType === "progress_updated" &&
-            replay.afterProgress === input.progressPercent &&
-            current.version === input.version + 1 &&
-            current.progressPercent === input.progressPercent
-          )
-            return { kind: "replayed" as const, row: current };
-          return { kind: "conflict" as const };
+        const replay = replayOf(current, input, "progress_updated");
+        if (replay !== null) {
+          return replay && current.progressPercent === input.progressPercent
+            ? { kind: "replayed" as const, row: current }
+            : { kind: "conflict" as const };
         }
         if (
           current.version !== input.version ||
@@ -431,38 +390,15 @@ export function createActivityRepository(pool: Pool) {
             status,
             progressPercent: input.progressPercent,
             completedAt: status === "completed" ? new Date() : null,
+            lastMutationId: input.mutationId,
+            lastMutationType: "progress_updated",
             version: sql`${activities.version} + 1`,
             updatedAt: new Date(),
           })
           .where(and(eq(activities.userId, userId), eq(activities.id, id)))
           .returning();
-        await tx.insert(activityHistory).values({
-          userId,
-          activityId: id,
-          mutationId: input.mutationId,
-          eventType: "progress_updated",
-          beforeStatus: current.status,
-          afterStatus: status,
-          beforeProgress: current.progressPercent,
-          afterProgress: input.progressPercent,
-        });
         return { kind: "updated" as const, row: updated };
       });
-    },
-
-    async history(userId: string, id: string, cursor: bigint | null) {
-      return db
-        .select()
-        .from(activityHistory)
-        .where(
-          and(
-            eq(activityHistory.userId, userId),
-            eq(activityHistory.activityId, id),
-            cursor ? lt(activityHistory.id, cursor) : undefined,
-          ),
-        )
-        .orderBy(desc(activityHistory.id))
-        .limit(21);
     },
   };
 }

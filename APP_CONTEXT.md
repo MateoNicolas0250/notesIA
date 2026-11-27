@@ -29,8 +29,7 @@ El estudiante puede tener toda la información registrada y aun así no saber si
 2. Construir planes diarios y semanales que respeten restricciones reales.
 3. Detectar falta de capacidad antes del plazo.
 4. Permitir reajustar sin perder historial ni aplicar cambios silenciosos.
-5. Comparar tiempo estimado y tiempo real.
-6. Mantener privacidad, consentimiento y control humano.
+5. Mantener privacidad, consentimiento y control humano.
 
 ## 4. No objetivos del MVP
 
@@ -50,8 +49,8 @@ El estudiante puede tener toda la información registrada y aun así no saber si
 ### Estudiante
 
 - administra perfil, actividades y disponibilidad;
-- consulta agenda, calendario, riesgo y estadísticas;
-- registra sesiones de trabajo;
+- consulta agenda, calendario, riesgo y avance;
+- actualiza el avance de sus tareas;
 - recibe recordatorios y recomendaciones;
 - acepta, modifica o rechaza propuestas;
 - controla consentimiento y eliminación de cuenta.
@@ -110,13 +109,10 @@ El estudiante puede tener toda la información registrada y aun así no saber si
 - mantener historial de versiones;
 - bloquear bloques que no deben moverse.
 
-### Ejecución y medición
+### Ejecución y avance
 
-- iniciar/detener una sesión;
-- registrar tiempo manual;
-- actualizar progreso;
-- comparar estimado y real;
-- mostrar estadísticas básicas por semana y actividad.
+- actualizar progreso y estado;
+- mostrar el avance de la semana y por tipo de tarea.
 
 ### Riesgo
 
@@ -168,7 +164,6 @@ erDiagram
     USER ||--o{ PLAN : genera
     PLAN ||--o{ PLAN_BLOCK : contiene
     ACTIVITY ||--o{ PLAN_BLOCK : distribuye
-    ACTIVITY ||--o{ TIME_ENTRY : mide
     ACTIVITY ||--o{ RISK_ASSESSMENT : evalua
     USER ||--o{ AI_RECOMMENDATION : recibe
     USER ||--o{ NOTIFICATION : recibe
@@ -183,8 +178,8 @@ erDiagram
 - La fecha límite indica cuándo debe estar terminada; no es el momento de trabajo.
 - `progressPercent` está entre 0 y 100.
 - Completar fija progreso en 100 y registra `completedAt`.
-- Reabrir crea historial.
-- El tiempo real se deriva de sesiones cerradas.
+- Reabrir una tarea completada devuelve su avance a 0; reactivar una cancelada lo
+  conserva.
 
 ### Disponibilidad
 
@@ -206,19 +201,12 @@ erDiagram
 - Ningún texto generado por IA tiene autoridad para aplicar cambios.
 - Un plan puede contener trabajo no asignado con razón explícita.
 
-### Tiempo real
-
-- Solo puede existir una sesión abierta por usuario.
-- Cerrar sesión calcula duración en servidor.
-- Ediciones manuales se auditan.
-- El tiempo de una sesión pertenece a una actividad.
-
 ### Riesgo
 
 Para una actividad con plazo:
 
 ```text
-trabajo_restante = max(0, estimado_ajustado - tiempo_real_util)
+trabajo_restante = redondear_arriba(estimado × (100 - avance) / 100)
 capacidad_disponible = suma de huecos utilizables antes del plazo
 margen = capacidad_disponible - trabajo_restante
 ```
@@ -273,7 +261,7 @@ freeSlots = buildFreeSlots(availability, exceptions, events, lockedBlocks)
 activities = rankActivities(pendingActivities)
 
 for activity in activities:
-  remaining = remainingMinutes(activity, timeEntries)
+  remaining = remainingMinutes(activity)  // estimación y avance
   chunks = splitIntoChunks(remaining, preferences)
 
   for chunk in chunks:
@@ -308,11 +296,9 @@ return draftPlan + riskAssessments
 
 ### Completar trabajo
 
-1. Iniciar sesión o registrar tiempo.
-2. Cerrar y calcular duración.
-3. Actualizar progreso.
-4. Recalcular trabajo restante y riesgo.
-5. Actualizar estadísticas.
+1. Actualizar el avance o completar la tarea.
+2. Recalcular trabajo restante y riesgo.
+3. Actualizar el resumen de avance.
 
 ### Revocar IA
 
@@ -340,7 +326,6 @@ Base `/v1`.
 - `/calendar-events`
 - `/activities`
 - `/availability-rules`
-- `/time-entries`
 - `/risk-assessments`
 - `/notifications`
 
@@ -403,7 +388,6 @@ Permitido sin conexión:
 - leer caché;
 - crear/editar actividad;
 - actualizar progreso;
-- registrar una sesión manual;
 - ver el último plan.
 
 Requiere conexión:
@@ -414,7 +398,7 @@ Requiere conexión:
 - recuperación;
 - admin.
 
-Cada mutación local contiene `clientMutationId`, `baseVersion`, payload y fecha. Los conflictos relevantes no se resuelven silenciosamente.
+Cada mutación local contiene `clientMutationId`, `baseVersion`, payload y fecha. Los conflictos relevantes no se resuelven silenciosamente. La API reconoce el reenvío del último cambio de estado, avance o eliminación de cada tarea sin aplicarlo otra vez; uno anterior recibe conflicto.
 
 ## 15. Seguridad
 
@@ -495,4 +479,4 @@ No debe permitir:
 - El sistema manual funciona sin IA.
 - Fechas y notificaciones respetan zona horaria.
 - Ningún secreto aparece en bundle, respuesta o log.
-- La eliminación lógica no rompe historial ni auditoría.
+- La eliminación lógica no rompe referencias ni auditoría.

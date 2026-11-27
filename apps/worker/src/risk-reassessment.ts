@@ -5,7 +5,6 @@ import {
   createPlanRepository,
   createPreferenceRepository,
   createProfileRepository,
-  createTimeEntryRepository,
 } from "@notesia/db";
 import { computePlanning, localDayBounds, remainingWorkMinutes } from "@notesia/domain";
 import type { Pool } from "pg";
@@ -30,7 +29,6 @@ export function createRiskReassessment(pool: Pool) {
   const plans = createPlanRepository(pool);
   const preferences = createPreferenceRepository(pool);
   const profiles = createProfileRepository(pool);
-  const timeEntries = createTimeEntryRepository(pool);
 
   return {
     async processOne(now: Date = new Date()) {
@@ -83,16 +81,14 @@ export function createRiskReassessment(pool: Pool) {
         if (!profile || !prefs || !storedPlan) throw new Error("Planning source is unavailable");
         const startsAt = localDayBounds(plan.from, profile.timeZone).startsAt;
         const endsAt = localDayBounds(plan.through, profile.timeZone).startsAt;
-        const [rules, fixedEvents, pending, logged] = await Promise.all([
+        const [rules, fixedEvents, pending] = await Promise.all([
           availability.listRules(candidate.userId),
           events.listInRange(candidate.userId, {
             startsAt: new Date(startsAt),
             endsAt: new Date(endsAt),
           }),
           activities.listForPlanning(candidate.userId),
-          timeEntries.sumByActivity(candidate.userId),
         ]);
-        const loggedSeconds = new Map(logged.map((row) => [row.activityId, Number(row.seconds)]));
         const source = {
           calendar: {
             from: plan.from,
@@ -110,7 +106,6 @@ export function createRiskReassessment(pool: Pool) {
               remainingMinutes: remainingWorkMinutes({
                 estimatedMinutes: activity.estimatedMinutes ?? 0,
                 progressPercent: activity.progressPercent,
-                loggedSeconds: loggedSeconds.get(activity.id) ?? 0,
               }),
               priority: activity.priority,
               startAfterAt: activity.startAfterAt?.toISOString() ?? null,

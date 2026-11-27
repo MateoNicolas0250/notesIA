@@ -17,7 +17,6 @@ import type {
   PlanRepository,
   PreferenceRepository,
   ProfileRepository,
-  TimeEntryRepository,
 } from "@notesia/db";
 import {
   calculateAvailability,
@@ -41,7 +40,6 @@ type Dependencies = {
   events: CalendarEventRepository;
   profiles: ProfileRepository;
   preferences: PreferenceRepository;
-  timeEntries: TimeEntryRepository;
   now?(): Date;
 };
 type Plan = NonNullable<Awaited<ReturnType<PlanRepository["get"]>>>;
@@ -98,7 +96,6 @@ function isUniqueViolation(value: unknown): boolean {
 }
 function activityInputs(
   rows: Awaited<ReturnType<ActivityRepository["listForPlanning"]>>,
-  loggedSeconds: Map<string, number>,
 ): PlanningActivity[] {
   return rows
     .map((row) => ({
@@ -106,7 +103,6 @@ function activityInputs(
       remainingMinutes: remainingWorkMinutes({
         estimatedMinutes: row.estimatedMinutes ?? 0,
         progressPercent: row.progressPercent,
-        loggedSeconds: loggedSeconds.get(row.id) ?? 0,
       }),
       priority: row.priority,
       startAfterAt: row.startAfterAt?.toISOString() ?? null,
@@ -120,14 +116,13 @@ async function context(dependencies: Dependencies, userId: string, from: string,
   if (!profile) return null;
   const startsAt = localDayBounds(from, profile.timeZone).startsAt;
   const endsAt = localDayBounds(through, profile.timeZone).startsAt;
-  const [rules, events, activities, logged] = await Promise.all([
+  const [rules, events, activities] = await Promise.all([
     dependencies.availability.listRules(userId),
     dependencies.events.listInRange(userId, {
       startsAt: new Date(startsAt),
       endsAt: new Date(endsAt),
     }),
     dependencies.activities.listForPlanning(userId),
-    dependencies.timeEntries.sumByActivity(userId),
   ]);
   const calendar = {
     from,
@@ -141,10 +136,7 @@ async function context(dependencies: Dependencies, userId: string, from: string,
   };
   return {
     calendar,
-    activities: activityInputs(
-      activities,
-      new Map(logged.map((row) => [row.activityId, Number(row.seconds)])),
-    ),
+    activities: activityInputs(activities),
     tooManyActivities: activities.length > 500,
     startsAt,
     endsAt,

@@ -3,7 +3,7 @@ import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { ScrollView, StyleSheet } from "react-native";
+import { StyleSheet } from "react-native";
 import { List, Portal, Text, useTheme } from "react-native-paper";
 import { v4 as uuidv4 } from "uuid";
 import { deleteActivity, transitionActivity } from "@/core/api/activities";
@@ -13,7 +13,6 @@ import { sharedStyles } from "@/core/theme/layout";
 import type { RootStackParamList } from "@/navigation/types";
 import { Button, Dialog } from "@/shared/paper";
 import { Tabs } from "@/shared/Tabs";
-import { ActivityHistory } from "./ActivityHistory";
 
 type StatusChoice = "pending" | "in_progress" | "completed" | "cancelled";
 type Transition = "complete" | "reopen" | "cancel" | "start" | "pause";
@@ -47,7 +46,7 @@ const activityKeys = (id: string) => [
 ];
 
 const refreshActivity = (queryClient: ReturnType<typeof useQueryClient>, id: string) => {
-  for (const key of [...activityKeys(id), ["activity-summary"], ["activity-history", id]])
+  for (const key of [...activityKeys(id), ["activity-summary"]])
     void queryClient.invalidateQueries({ queryKey: key });
 };
 
@@ -152,7 +151,7 @@ export function TaskStatus({ activity, offline }: { activity: Activity; offline:
   );
 }
 
-/** Menú ⋮ de la tarea: editar, ver historial o eliminar. */
+/** Menú ⋮ de la tarea: editar o eliminar. */
 export function TaskMenu({
   activity,
   visible,
@@ -167,10 +166,10 @@ export function TaskMenu({
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const queryClient = useQueryClient();
   const theme = useTheme();
-  const [dialog, setDialog] = useState<"history" | "delete" | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteId] = useState(() => uuidv4());
   const leave = () => {
-    setDialog(null);
+    setConfirmDelete(false);
     refreshActivity(queryClient, activity.id);
     navigation.goBack();
   };
@@ -184,11 +183,6 @@ export function TaskMenu({
       if (error instanceof OfflineQueuedError) leave();
     },
   });
-  const open = (next: typeof dialog) => {
-    onDismiss();
-    setDialog(next);
-  };
-
   return (
     <Portal>
       <Dialog visible={visible} onDismiss={onDismiss}>
@@ -205,34 +199,20 @@ export function TaskMenu({
             />
           )}
           <List.Item
-            title="Ver historial"
-            left={(props) => <List.Icon {...props} icon="history" />}
-            onPress={() => open("history")}
-          />
-          <List.Item
             title="Eliminar"
             titleStyle={{ color: theme.colors.error }}
             left={(props) => (
               <List.Icon {...props} color={theme.colors.error} icon="delete-outline" />
             )}
-            onPress={() => open("delete")}
+            onPress={() => {
+              onDismiss();
+              setConfirmDelete(true);
+            }}
           />
         </Dialog.Content>
       </Dialog>
 
-      <Dialog visible={dialog === "history"} onDismiss={() => setDialog(null)}>
-        <Dialog.Title>Historial</Dialog.Title>
-        <Dialog.ScrollArea style={styles.scroll}>
-          <ScrollView persistentScrollbar contentContainerStyle={styles.scrollContent}>
-            {dialog === "history" && <ActivityHistory id={activity.id} />}
-          </ScrollView>
-        </Dialog.ScrollArea>
-        <Dialog.Actions>
-          <Button onPress={() => setDialog(null)}>Cerrar</Button>
-        </Dialog.Actions>
-      </Dialog>
-
-      <Dialog visible={dialog === "delete"} onDismiss={() => setDialog(null)}>
+      <Dialog visible={confirmDelete} onDismiss={() => setConfirmDelete(false)}>
         <Dialog.Title>Eliminar tarea</Dialog.Title>
         <Dialog.Content>
           <Text>
@@ -241,7 +221,7 @@ export function TaskMenu({
           </Text>
         </Dialog.Content>
         <Dialog.Actions>
-          <Button onPress={() => setDialog(null)}>Cancelar</Button>
+          <Button onPress={() => setConfirmDelete(false)}>Cancelar</Button>
           <Button
             textColor={theme.colors.error}
             loading={remove.isPending}
@@ -257,6 +237,4 @@ export function TaskMenu({
 
 const styles = StyleSheet.create({
   menu: { paddingHorizontal: 8 },
-  scroll: { maxHeight: 420, paddingHorizontal: 0 },
-  scrollContent: { paddingHorizontal: 24, paddingBottom: 12 },
 });

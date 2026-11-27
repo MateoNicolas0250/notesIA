@@ -16,6 +16,23 @@ jest.mock("@react-native-community/netinfo", () => ({ useNetInfo: () => ({ isCon
 jest.mock("@/core/api/activities", () => ({}));
 jest.mock("uuid", () => ({ v4: () => "11111111-1111-4111-8111-111111111111" }));
 
+test("el menú de la tarea ofrece editar y eliminar, sin historial", async () => {
+  await render(
+    <PaperProvider>
+      <TaskMenu
+        activity={{ id: "a", title: "Proyecto", archivedAt: null } as Activity}
+        visible
+        onDismiss={() => {}}
+        onEdit={() => {}}
+      />
+    </PaperProvider>,
+  );
+
+  expect(screen.getByText("Editar")).toBeOnTheScreen();
+  expect(screen.getByText("Eliminar")).toBeOnTheScreen();
+  expect(screen.queryByText(/historial/i, { includeHiddenElements: true })).toBeNull();
+});
+
 test("al eliminar una tarea se avisa que lo completado sigue en el progreso", async () => {
   await render(
     <PaperProvider>

@@ -50,14 +50,6 @@ const sections = [
     WHERE usuario_id = $1 ORDER BY id LIMIT $2 OFFSET $3`,
   },
   {
-    name: "activityHistory",
-    sql: `SELECT id, actividad_id AS "activityId",
-    tipo_evento AS "eventType", estado_anterior AS "beforeStatus",
-    estado_posterior AS "afterStatus", progreso_anterior AS "beforeProgress",
-    progreso_posterior AS "afterProgress", creado_en AS "createdAt"
-    FROM dominio.historial_actividades WHERE usuario_id = $1 ORDER BY id LIMIT $2 OFFSET $3`,
-  },
-  {
     name: "subtasks",
     sql: `SELECT id, actividad_id AS "activityId", titulo AS title,
     minutos_estimados AS "estimatedMinutes", completada AS "isCompleted",
@@ -133,13 +125,6 @@ const sections = [
     nivel_cambio_en AS "levelChangedAt", calculado_en AS "computedAt"
     FROM dominio.riesgos_actuales WHERE usuario_id = $1
     ORDER BY plan_id, actividad_id LIMIT $2 OFFSET $3`,
-  },
-  {
-    name: "timeEntries",
-    sql: `SELECT id, actividad_id AS "activityId", origen AS source,
-    inicia_en AS "startsAt", termina_en AS "endsAt",
-    duracion_segundos AS "durationSeconds", version, creado_en AS "createdAt"
-    FROM dominio.registros_tiempo WHERE usuario_id = $1 ORDER BY id LIMIT $2 OFFSET $3`,
   },
   {
     name: "notifications",

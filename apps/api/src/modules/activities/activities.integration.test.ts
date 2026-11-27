@@ -73,7 +73,7 @@ afterAll(async () => {
   await pool.end();
 });
 
-test("activities stay private, use profile time zone, and keep transition history", async () => {
+test("activities stay private, use profile time zone and apply each transition once", async () => {
   expect((await app.request("/v1/activities")).status).toBe(401);
   const a = await register(emailA);
   const b = await register(emailB);
@@ -133,9 +133,6 @@ test("activities stay private, use profile time zone, and keep transition histor
   expect((await app.request(`/v1/activities/${id}`, { headers: { cookie: cookieB } })).status).toBe(
     404,
   );
-  expect(
-    (await app.request(`/v1/activities/${id}/history`, { headers: { cookie: cookieB } })).status,
-  ).toBe(404);
   const otherList = await app.request("/v1/activities", { headers: { cookie: cookieB } });
   expect(await otherList.json()).toMatchObject({ items: [] });
 
@@ -200,11 +197,7 @@ test("activities stay private, use profile time zone, and keep transition histor
     body: JSON.stringify({ version: 2, mutationId }),
   });
   expect(completeRetry.status).toBe(200);
-
-  const history = await app.request(`/v1/activities/${id}/history`, {
-    headers: { cookie: cookieA },
-  });
-  expect(((await history.json()) as { items: unknown[] }).items).toHaveLength(1);
+  expect(await completeRetry.json()).toMatchObject({ status: "completed", version: 3 });
 
   const reopen = await app.request(`/v1/activities/${id}/reopen`, {
     method: "POST",
@@ -218,11 +211,6 @@ test("activities stay private, use profile time zone, and keep transition histor
     version: 4,
     completedAt: null,
   });
-  const afterReopen = await app.request(`/v1/activities/${id}/history`, {
-    headers: { cookie: cookieA },
-  });
-  expect(((await afterReopen.json()) as { items: unknown[] }).items).toHaveLength(2);
-
   const progressBeforeCancel = await app.request(`/v1/activities/${id}/progress`, {
     method: "PATCH",
     headers: jsonHeaders(cookieA),
@@ -279,11 +267,6 @@ test("activities stay private, use profile time zone, and keep transition histor
     progressPercent: 40,
     version: 7,
   });
-  const afterReactivate = await app.request(`/v1/activities/${id}/history`, {
-    headers: { cookie: cookieA },
-  });
-  expect(((await afterReactivate.json()) as { items: unknown[] }).items).toHaveLength(5);
-
   // RF-15: pausar e iniciar cambian el estado sin tocar el avance.
   const pause = await app.request(`/v1/activities/${id}/pause`, {
     method: "POST",
@@ -414,12 +397,13 @@ test("activities stay private, use profile time zone, and keep transition histor
     ),
   ).toBe(false);
   expect((await activities.listForPlanning(a.userId)).some((row) => row.id === id)).toBe(false);
-  const deletedHistory = await pool.query<{ count: string }>(
-    `SELECT count(*)::text AS count FROM dominio.historial_actividades
-     WHERE usuario_id = $1 AND actividad_id = $2 AND tipo_evento = 'deleted'`,
+  // Borrado suave y una sola vez: los reenvíos no vuelven a subir la versión.
+  const stored = await pool.query(
+    `SELECT eliminado_en IS NOT NULL AS deleted, version, ultima_mutacion_tipo AS last
+     FROM dominio.actividades WHERE usuario_id = $1 AND id = $2`,
     [a.userId, id],
   );
-  expect(deletedHistory.rows[0]?.count).toBe("1");
+  expect(stored.rows[0]).toEqual({ deleted: true, version: 12, last: "deleted" });
 });
 
 test("summary counts today, pending, in progress and overdue for the owner only", async () => {

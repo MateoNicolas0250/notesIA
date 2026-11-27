@@ -43,9 +43,9 @@ El DDL de referencia se encuentra en `database/schema.sql`.
 |---|---|
 | `actividades` | Tarea académica, examen, personal o rutina. |
 | `subtareas` | Desglose simple. |
-| `historial_actividades` | Cambios relevantes. |
-| `registros_tiempo` | Tiempo real. |
 | `planificacion_automatica` | Última revisión y día que el worker ya planificó por estudiante. |
+
+La migración 0071 retiró el historial de actividades (`historial_actividades`) y el control de tiempo (`registros_tiempo`). Antes de borrarlos copia a cada actividad su último cambio y suma el tiempo registrado al avance de las tareas abiertas, sin bajarlo ni completarlas (regla y diferencias en `docs/LOCAL_DEVELOPMENT.md`). Lo demás queda solo en el respaldo; la reversión recupera las dos tablas vacías y conserva el avance.
 
 La migración 0069 retiró la racha: las tablas `dias_racha` y `progreso_descanso_racha`, su trigger y función sobre `actividades`, y los avisos `streak_at_risk` con sus envíos push. Esos datos quedan solo en el respaldo; la reversión recupera la estructura vacía.
 
@@ -103,7 +103,6 @@ erDiagram
     usuarios ||--o{ roles_usuario : posee
     usuarios ||--o{ actividades : gestiona
     actividades ||--o{ subtareas : contiene
-    actividades ||--o{ registros_tiempo : mide
     usuarios ||--o{ eventos_calendario : reserva
     usuarios ||--o{ reglas_disponibilidad : define
     usuarios ||--o{ planes : genera
@@ -129,16 +128,17 @@ erDiagram
 - `prioridad`: baja, media, alta o crítica.
 - `version`: sincronización optimista.
 - `eliminado_en`: tombstone.
+- `ultima_mutacion_id` y `ultima_mutacion_tipo`: último cambio de estado, avance o
+  eliminación (`completed`, `reopened`, `cancelled`, `started`, `paused`,
+  `progress_updated` o `deleted`), juntos por CHECK. El reenvío sin conexión de ese
+  cambio se reconoce mientras `version` siga siendo la que dejó; uno anterior, o con
+  otro contenido, recibe conflicto.
 
-El tiempo real se obtiene de `registros_tiempo`; no se acepta como dato autoritativo de IA.
+El trabajo restante sale solo de `minutos_estimados` y `porcentaje_progreso`.
 
 ### Onboarding y plan automático
 
 `perfiles_usuario.configuracion_inicial_en` se marca al terminar la configuración inicial (franjas de estudio y horas ocupadas opcionales). Desde entonces el worker rehace y aplica el plan de hoy a 7 días cada vez que cambia `revisiones_planificacion.revision` o empieza un día nuevo, sin aviso `plan_applied`; `planificacion_automatica` guarda la revisión y el día ya planificados para no repetir el cálculo.
-
-### `registros_tiempo`
-
-`duracion_segundos` es una columna generada (`GENERATED ALWAYS ... STORED`): `greatest(1, floor(termina_en - inicia_en))` en segundos, nula mientras la sesión sigue abierta. La aplicación nunca la escribe.
 
 ### Perfil, nombre y avatar
 
@@ -207,7 +207,6 @@ El modelo se almacena como string configurable. No se hardcodea “latest”.
 - usuario + estado + fecha límite en actividades;
 - usuario + intervalo en eventos/bloques;
 - plan activo parcial;
-- una sesión de tiempo abierta;
 - recomendaciones pendientes;
 - notificaciones por estado/fecha;
 - eventos de salida por estado/disponibilidad;
@@ -225,7 +224,7 @@ El modelo se almacena como string configurable. No se hardcodea “latest”.
 - una ruta IA por caso;
 - un plan activo por usuario;
 - sin solapamiento de bloques activos;
-- una sesión abierta por usuario.
+- última mutación de una actividad y su tipo, siempre juntos.
 
 ## Soft delete
 
@@ -240,7 +239,7 @@ No usan soft delete:
 
 - consentimientos;
 - auditoría;
-- historial;
+- historial de reportes;
 - uso IA;
 - eventos de salida según retención.
 

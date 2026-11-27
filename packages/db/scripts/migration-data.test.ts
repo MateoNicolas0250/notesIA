@@ -7,13 +7,18 @@ import { Client, Pool } from "pg";
 import { createApp } from "../../../apps/api/src/app";
 import { calendarEventUpdateSchema } from "../../contracts/src/index";
 import { calculateAvailability } from "../../domain/src/availability";
+import { remainingWorkMinutes } from "../../domain/src/planning";
 import { localDayBounds, shiftLocalDate } from "../../domain/src/time";
+import { createActivityRepository } from "../src/activity-repository";
 import { createCalendarEventRepository } from "../src/calendar-event-repository";
 import { createProfileRepository } from "../src/profile-repository";
 import {
   BUSY_DAY_TITLE,
+  LAST_MUTATIONS,
   type MigrationDataCase,
   migrationDataCases,
+  PROGRESS_FROM_TIME,
+  PROGRESS_VERSION_JUMP,
   type Snapshot,
 } from "./migration-data-cases";
 import { applyPendingMigrations, readAppliedMigrations, withTemporaryDatabase } from "./migrations";
@@ -23,6 +28,7 @@ const DROP_VERIFICATIONS = "0067_quitar_verificaciones.sql";
 const UNIFY_AUDIT = "0068_unir_auditoria.sql";
 const DROP_STREAK = "0069_quitar_racha.sql";
 const DROP_EXTRAS = "0070_quitar_dias_diferentes_y_series.sql";
+const DROP_HISTORY = "0071_quitar_historial_y_tiempo.sql";
 const OLD_AUDIT_TABLES = ["dominio.auditoria_admin", "dominio.auditoria_eliminaciones"];
 const TIMEOUT_MS = 60_000;
 const REFUSAL_0067 = "0067 refused: autenticacion.verificaciones has unexpired rows";
@@ -1038,6 +1044,448 @@ test(
       expect((await readAppliedMigrations(db)).has(DROP_EXTRAS)).toBe(false);
       // Las horas ocupadas creadas se quedan: borrarlas devolvería estudio a esos días.
       expect(await busyDayOf(db, SEEDED_USER)).not.toBe("missing");
+    }),
+  TIMEOUT_MS,
+);
+
+const activityId = (suffix: string) => `b1000000-0000-4000-8000-0000000000${suffix}`;
+const mutationId = (suffix: string) => `b3000000-0000-4000-8000-0000000000${suffix}`;
+const OTHER_USER = "a0000000-0000-4000-8000-000000000003";
+
+type ActivityState = { id: string; status: string; progress: number; version: number };
+
+async function activityStates(db: Client) {
+  const result = await db.query<ActivityState>(
+    `select id, estado as status, porcentaje_progreso as progress, version
+     from dominio.actividades order by id`,
+  );
+  return new Map(result.rows.map((row) => [row.id, row]));
+}
+
+test(
+  "0071 pasa al avance solo el tiempo cerrado de las tareas abiertas con estimación",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db);
+      const states = await activityStates(db);
+      // Completada, con cronómetro abierto, cancelada, eliminada, con más avance que tiempo y
+      // sin estimación: conservan su avance.
+      const unchanged = {
+        [activityId("02")]: 100,
+        [activityId("03")]: 25,
+        [activityId("d1")]: 20,
+        [activityId("d3")]: 0,
+        [activityId("d6")]: 80,
+        [activityId("d8")]: 0,
+      };
+      const expected = { ...PROGRESS_FROM_TIME, ...unchanged };
+      expect(
+        Object.fromEntries(Object.keys(expected).map((id) => [id, states.get(id)?.progress])),
+      ).toEqual(expected);
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0071 nunca baja el avance, no completa ninguna tarea y no cambia su estado",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_EXTRAS);
+      const before = await activityStates(db);
+      await migrate(db, DROP_HISTORY);
+      const broken = [...(await activityStates(db)).values()].filter((row) => {
+        const previous = before.get(row.id) as ActivityState;
+        return (
+          row.status !== previous.status ||
+          row.progress < previous.progress ||
+          (row.progress === 100 && previous.progress !== 100)
+        );
+      });
+      expect(broken).toEqual([]);
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0071 sube la versión y rehace el plan solo por las tareas cuyo avance cambia",
+  () =>
+    withSeededBaseline(async (db) => {
+      const revisions = async () =>
+        Object.fromEntries(
+          (
+            await db.query<{ user: string; revision: string }>(
+              `select usuario_id as user, revision::text from dominio.revisiones_planificacion`,
+            )
+          ).rows.map((row) => [row.user, Number(row.revision)]),
+        );
+      await migrate(db, DROP_EXTRAS);
+      const before = await activityStates(db);
+      const revisionsBefore = await revisions();
+      await migrate(db, DROP_HISTORY);
+      const bumped = [...(await activityStates(db)).values()]
+        .filter((row) => row.version !== before.get(row.id)?.version)
+        .map((row) => [row.id, row.version - (before.get(row.id)?.version ?? 0)]);
+      expect(bumped).toEqual(
+        Object.keys(PROGRESS_FROM_TIME)
+          .sort()
+          .map((id) => [id, PROGRESS_VERSION_JUMP]),
+      );
+      // Copiar el último cambio a cada actividad no es un cambio de planificación.
+      expect(await revisions()).toEqual({
+        ...revisionsBefore,
+        [SEEDED_USER]: (revisionsBefore[SEEDED_USER] ?? 0) + 5,
+        [OTHER_USER]: (revisionsBefore[OTHER_USER] ?? 0) + 1,
+      });
+    }),
+  TIMEOUT_MS,
+);
+
+/** Trabajo restante que calculaba el planificador `deterministic-v2` con el tiempo registrado. */
+function remainingWithLoggedTime(estimate: number, progress: number, loggedSeconds: number) {
+  const byProgress = Math.ceil((estimate * (100 - progress)) / 100);
+  return Math.min(byProgress, Math.max(0, estimate - Math.floor(loggedSeconds / 60)));
+}
+
+const GRID_ESTIMATES = [
+  1, 2, 3, 7, 10, 15, 25, 30, 45, 60, 90, 99, 100, 101, 120, 150, 180, 240, 333, 480, 1000, 1440,
+  525600,
+];
+
+test(
+  "0071 deja al planificador el trabajo restante que calculaba con el tiempo, sin planificar menos",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_EXTRAS);
+      const rows = GRID_ESTIMATES.flatMap((estimate) =>
+        [0, 1, 25, 50, 75, 99].flatMap((progress) =>
+          [
+            59,
+            60,
+            119,
+            Math.floor(estimate / 4) * 60,
+            Math.floor(estimate / 2) * 60 + 30,
+            // Entre dos puntos de avance: aquí redondear al más cercano planificaría menos.
+            Math.floor((estimate * 9) / 1000) * 60,
+            (Math.floor((estimate * 7) / 10) + 1) * 60,
+            (estimate - 1) * 60,
+            estimate * 60,
+            (estimate + 30) * 60,
+          ]
+            .filter((seconds) => seconds > 0)
+            .map((seconds) => ({ id: crypto.randomUUID(), estimate, progress, seconds })),
+        ),
+      );
+      await db.query(
+        `insert into dominio.actividades
+           (id, usuario_id, tipo, titulo, minutos_estimados, porcentaje_progreso)
+         select id, $1, 'academic_task', 'Rejilla', estimate, progress
+         from jsonb_to_recordset($2) as grid (id uuid, estimate integer, progress integer)`,
+        [OTHER_USER, JSON.stringify(rows)],
+      );
+      // Un registro por actividad, separados 400 días para que ninguno se solape.
+      await db.query(
+        `insert into dominio.registros_tiempo
+           (id, usuario_id, actividad_id, origen, inicia_en, termina_en)
+         select gen_random_uuid(), $1, id, 'manual', start, start + seconds * interval '1 second'
+         from (select (entry ->> 'id')::uuid as id, (entry ->> 'seconds')::integer as seconds,
+             timestamptz '2100-01-01T00:00:00Z' + position::integer * interval '400 days' as start
+           from jsonb_array_elements($2::jsonb) with ordinality as grid (entry, position)) entries`,
+        [OTHER_USER, JSON.stringify(rows.map(({ id, seconds }) => ({ id, seconds })))],
+      );
+      await migrate(db, DROP_HISTORY);
+      const states = await activityStates(db);
+      const wrong = rows.flatMap((row) => {
+        const migrated = states.get(row.id)?.progress ?? -1;
+        const previous = remainingWithLoggedTime(row.estimate, row.progress, row.seconds);
+        const after = (progress: number) =>
+          remainingWorkMinutes({ estimatedMinutes: row.estimate, progressPercent: progress });
+        // El menor trabajo restante alcanzable con un avance abierto que no quede por debajo
+        // del anterior; si el avance ya bastaba, no cambia.
+        const reachable = Array.from({ length: 100 - row.progress }, (_, step) =>
+          after(row.progress + step),
+        ).filter((minutes) => minutes >= previous);
+        const closest = Math.min(...reachable);
+        const kept = after(row.progress) === previous ? migrated === row.progress : true;
+        // Con estimaciones de hasta 100 min cada punto vale un minuto o menos: es exacto.
+        const exact = row.estimate > 100 || previous === 0 || after(migrated) === previous;
+        const step = Math.ceil(row.estimate / 100);
+        const bounded = after(migrated) - previous <= (previous === 0 ? step : step - 1);
+        return migrated >= row.progress &&
+          migrated <= 99 &&
+          after(migrated) === closest &&
+          kept &&
+          exact &&
+          bounded
+          ? []
+          : [{ ...row, migrated, previous, now: after(migrated), closest }];
+      });
+      expect(wrong).toEqual([]);
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0071 reconoce las repeticiones que quedaron pendientes antes de migrar y no cambia nada",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db);
+      const before = await snapshot(db);
+      await withApplicationPool(db, async (pool) => {
+        const activities = createActivityRepository(pool);
+        const transition = (
+          id: string,
+          version: number,
+          mutation: string,
+          eventType: "completed" | "cancelled" | "started",
+        ) =>
+          activities.transition(SEEDED_USER, activityId(id), {
+            version,
+            mutationId: mutationId(mutation),
+            eventType,
+          });
+        const outcomes = {
+          // El último cambio de cada una se aplicó y su respuesta se perdió.
+          completed: (await transition("02", 1, "01", "completed")).kind,
+          cancelled: (await transition("d1", 2, "d2", "cancelled")).kind,
+          deleted: (
+            await activities.softDelete(SEEDED_USER, activityId("d3"), {
+              version: 1,
+              mutationId: mutationId("d3"),
+            })
+          ).kind,
+          // Uno anterior, reenviado después de otro más reciente.
+          older: (
+            await activities.setProgress(SEEDED_USER, activityId("d1"), {
+              version: 1,
+              mutationId: mutationId("d1"),
+              progressPercent: 20,
+            })
+          ).kind,
+          // Su avance subió con el tiempo registrado: se avisa del conflicto, no se repite.
+          raised: (await transition("d4", 2, "a5", "started")).kind,
+        };
+        expect(outcomes).toEqual({
+          completed: "replayed",
+          cancelled: "replayed",
+          deleted: "replayed",
+          older: "conflict",
+          raised: "conflict",
+        });
+      });
+      expect(await snapshot(db)).toEqual(before);
+      expect(LAST_MUTATIONS).toHaveLength(4);
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0071: ningún cambio en la cola anterior a migrar se aplica sobre una tarea que cambió",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_EXTRAS);
+      const queuedOn = (await activityStates(db)).get(activityId("d4")) as ActivityState;
+      await migrate(db, DROP_HISTORY);
+      const migrated = (await activityStates(db)).get(activityId("d4"));
+      await withApplicationPool(db, async (pool) => {
+        const activities = createActivityRepository(pool);
+        // La cola encadena versiones sin conexión (base, base + 1, …) y admite 100 cambios:
+        // ninguno puede coincidir con la versión que deja la migración.
+        const outcomes = [];
+        for (let queued = 0; queued < 100; queued++) {
+          const result = await activities.setProgress(SEEDED_USER, activityId("d4"), {
+            version: queuedOn.version + queued,
+            mutationId: crypto.randomUUID(),
+            progressPercent: 10,
+          });
+          outcomes.push(result.kind);
+        }
+        expect(outcomes).toEqual(Array.from({ length: 100 }, () => "conflict"));
+      });
+      expect((await activityStates(db)).get(activityId("d4"))).toEqual(migrated);
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0071 espera a quien esté cerrando un registro de tiempo y también lo cuenta",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_EXTRAS);
+      const outcome = await migrateDuringWrite(db, DROP_HISTORY, (writer) =>
+        writer.query(
+          `insert into dominio.registros_tiempo
+             (id, usuario_id, actividad_id, origen, inicia_en, termina_en)
+           values (gen_random_uuid(), $1, $2, 'manual',
+             '2026-01-04T00:00:00Z', '2026-01-04T00:55:00Z')`,
+          [SEEDED_USER, activityId("d6")],
+        ),
+      );
+      const progress = (await activityStates(db)).get(activityId("d6"))?.progress;
+      expect({ outcome, progress }).toEqual({ outcome: "migrated", progress: 99 });
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0071 espera a quien esté guardando un cambio y recuerda esa mutación",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_EXTRAS);
+      const outcome = await migrateDuringWrite(db, DROP_HISTORY, async (writer) => {
+        await writer.query(
+          `update dominio.actividades set porcentaje_progreso = 85, version = version + 1
+           where id = $1`,
+          [activityId("d6")],
+        );
+        await writer.query(
+          `insert into dominio.historial_actividades
+             (usuario_id, actividad_id, mutacion_id, tipo_evento, estado_anterior,
+              estado_posterior, progreso_anterior, progreso_posterior)
+           values ($1, $2, $3, 'progress_updated', 'in_progress', 'in_progress', 80, 85)`,
+          [SEEDED_USER, activityId("d6"), mutationId("b1")],
+        );
+      });
+      const remembered = await db.query(
+        `select porcentaje_progreso as progress, ultima_mutacion_id as mutation,
+           ultima_mutacion_tipo as type from dominio.actividades where id = $1`,
+        [activityId("d6")],
+      );
+      expect({ outcome, ...remembered.rows[0] }).toEqual({
+        outcome: "migrated",
+        progress: 85,
+        mutation: mutationId("b1"),
+        type: "progress_updated",
+      });
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0071 exige que la última mutación y su tipo vayan juntos y sean de los admitidos",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db);
+      const write = async (mutation: string | null, type: string | null) => {
+        await db.query("BEGIN");
+        try {
+          await db.query("SET LOCAL ROLE notesia_app");
+          await db.query(
+            `update dominio.actividades set ultima_mutacion_id = $2, ultima_mutacion_tipo = $3
+             where id = $1`,
+            [activityId("d6"), mutation, type],
+          );
+          return "accepted";
+        } catch (error) {
+          return (error as { code?: string }).code;
+        } finally {
+          await db.query("ROLLBACK");
+        }
+      };
+      const types = [
+        "completed",
+        "reopened",
+        "cancelled",
+        "started",
+        "paused",
+        "progress_updated",
+        "deleted",
+      ];
+      const outcomes = [];
+      for (const type of types) outcomes.push(await write(mutationId("b2"), type));
+      expect({
+        valid: outcomes,
+        empty: await write(null, null),
+        unknown: await write(mutationId("b2"), "archived"),
+        withoutType: await write(mutationId("b2"), null),
+        withoutMutation: await write(null, "completed"),
+      }).toEqual({
+        valid: types.map(() => "accepted"),
+        empty: "accepted",
+        unknown: "23514",
+        withoutType: "23514",
+        withoutMutation: "23514",
+      });
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0071 quita solo el disparador del tiempo, deja activo el de actividades y quedan 42 tablas",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_EXTRAS);
+      const before = await databaseRoutines(db);
+      await migrate(db, DROP_HISTORY);
+      const after = await databaseRoutines(db);
+      expect({
+        removed: before.filter((name) => !after.includes(name)),
+        added: after.filter((name) => !before.includes(name)),
+      }).toEqual({
+        removed: ["trigger tiempo_revision_planificacion on dominio.registros_tiempo"],
+        added: [],
+      });
+      const disabled = await db.query(
+        "select tgname from pg_trigger where not tgisinternal and tgenabled <> 'O'",
+      );
+      expect(disabled.rows).toEqual([]);
+      expect((await columnsByTable(db)).size).toBe(42);
+    }),
+  TIMEOUT_MS,
+);
+
+/** Todo lo que debe recuperar la reversión de 0071. */
+async function historySchemaState(db: Client) {
+  const tables = [];
+  for (const table of [
+    "dominio.actividades",
+    "dominio.historial_actividades",
+    "dominio.registros_tiempo",
+  ])
+    tables.push(await tableStructure(db, table));
+  const columns = await db.query(
+    `select attrelid::regclass::text as table, attname as column, attidentity as identity,
+       attgenerated as generated, pg_get_serial_sequence(attrelid::regclass::text, attname)
+         as sequence
+     from pg_attribute
+     where attrelid in (to_regclass('dominio.historial_actividades'),
+         to_regclass('dominio.registros_tiempo')) and attnum > 0 and not attisdropped
+     order by 1, attnum`,
+  );
+  const sequences = await db.query(
+    `select oid::regclass::text as name, relacl::text as grants from pg_class
+     where relkind = 'S' and relnamespace = 'dominio'::regnamespace order by 1`,
+  );
+  const triggers = await db.query(
+    `select pg_get_triggerdef(oid) as definition from pg_trigger
+     where not tgisinternal order by 1`,
+  );
+  return {
+    tables,
+    columns: columns.rows,
+    sequences: sequences.rows,
+    triggers: triggers.rows,
+    routines: await databaseRoutines(db),
+  };
+}
+
+test(
+  "la reversión de 0071 recupera las dos tablas vacías con todo lo suyo y quita las columnas",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_EXTRAS);
+      const original = await historySchemaState(db);
+      await migrate(db, DROP_HISTORY);
+      await db.query(rollbackSql(DROP_HISTORY));
+      expect(await historySchemaState(db)).toEqual(original);
+      expect((await readAppliedMigrations(db)).has(DROP_HISTORY)).toBe(false);
+      const rows = await db.query(
+        `select (select count(*)::int from dominio.historial_actividades) as history,
+           (select count(*)::int from dominio.registros_tiempo) as entries,
+           (select porcentaje_progreso from dominio.actividades where id = $1) as progress`,
+        [activityId("d2")],
+      );
+      // El avance que sumó la migración se queda: el tiempo solo vuelve desde el respaldo.
+      expect(rows.rows[0]).toEqual({ history: 0, entries: 0, progress: 50 });
     }),
   TIMEOUT_MS,
 );

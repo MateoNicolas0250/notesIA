@@ -26,7 +26,7 @@ El MVP tolera conectividad intermitente; no es completamente offline-first.
 ```ts
 type PendingMutation = {
   clientMutationId: string;
-  entity: "activity" | "time_entry" | "progress";
+  entity: "activity" | "progress";
   operation: "create" | "update" | "delete";
   entityId: string;
   baseVersion?: number;

@@ -15,7 +15,6 @@ import {
   createPreferenceRepository,
   createPrivacyRepository,
   createProfileRepository,
-  createTimeEntryRepository,
   type DatabaseTargetIdentity,
   databaseTargetIdentitySql,
 } from "@notesia/db";
@@ -92,7 +91,6 @@ beforeAll(async () => {
   const availability = createAvailabilityRepository(runtime);
   const events = createCalendarEventRepository(runtime);
   const plans = createPlanRepository(runtime);
-  const timeEntries = createTimeEntryRepository(runtime);
   const ai = createAiRepository(runtime);
   outbox = createOutboxRepository(runtime);
   app = createApp(
@@ -107,14 +105,13 @@ beforeAll(async () => {
       getSession,
       plans,
       preferences,
-      timeEntries,
       activities,
       availability,
       events,
       profiles,
       now: () => fixedNow,
     },
-    { getSession, timeEntries, activities, profiles, now: () => fixedNow },
+    undefined,
     undefined,
     {
       getSession,
@@ -259,19 +256,12 @@ test("a student can consent, plan, work, see risk and revoking AI blocks the app
     await (await app.request("/v1/notifications", { headers: { cookie: foreignCookie } })).json(),
   ).toMatchObject({ items: [] });
 
-  const manual = await post("/v1/time-entries/manual", {
-    id: crypto.randomUUID(),
-    activityId,
-    minutes: 30,
-    endsAt: "2026-09-24T11:00:00.000Z",
+  const worked = await app.request(`/v1/activities/${activityId}/progress`, {
+    method: "PATCH",
+    headers,
+    body: JSON.stringify({ version: 1, mutationId: crypto.randomUUID(), progressPercent: 25 }),
   });
-  expect(manual.status).toBe(201);
-  const statistics = await app.request(
-    "/v1/time-entries/statistics?from=2026-09-24&through=2026-09-25",
-    { headers: { cookie } },
-  );
-  expect(statistics.status).toBe(200);
-  expect(await statistics.json()).toMatchObject({ totalSeconds: 1800 });
+  expect(worked.status).toBe(200);
   const risk = await app.request("/v1/risk-assessments?from=2026-09-28&through=2026-09-29", {
     headers: { cookie },
   });

@@ -41,7 +41,6 @@ const areas = new Set([
   "availability",
   "plans",
   "risk-assessments",
-  "time-entries",
   "notifications",
   "ai",
   "admin",

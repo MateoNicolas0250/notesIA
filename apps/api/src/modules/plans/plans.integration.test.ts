@@ -15,7 +15,6 @@ import {
   createPushDeliveryRepository,
   createPushDeviceRepository,
   createPushTokenCipher,
-  createTimeEntryRepository,
 } from "@notesia/db";
 import { currentTraceContext } from "@notesia/observability";
 import { createApp } from "../../app";
@@ -44,7 +43,6 @@ const activities = createActivityRepository(pool);
 const availability = createAvailabilityRepository(pool);
 const events = createCalendarEventRepository(pool);
 const plans = createPlanRepository(pool);
-const timeEntries = createTimeEntryRepository(pool);
 const outbox = createOutboxRepository(pool);
 const scheduler = createNotificationSchedulerRepository(pool);
 const pushCipher = createPushTokenCipher(
@@ -63,20 +61,13 @@ const app = createApp(
     getSession,
     plans,
     preferences: createPreferenceRepository(pool),
-    timeEntries,
     activities,
     availability,
     events,
     profiles,
     now: () => new Date("2026-09-24T12:00:00.000Z"),
   },
-  {
-    getSession,
-    timeEntries,
-    activities,
-    profiles,
-    now: () => new Date("2026-09-24T12:00:00.000Z"),
-  },
+  undefined,
   undefined,
   {
     getSession,
@@ -126,7 +117,7 @@ afterAll(async () => {
   await pool.end();
 });
 
-test("progress and logged time reduce planned work without double deduction", async () => {
+test("each progress update reduces the planned work", async () => {
   cookieC = await register(emailC);
   expect(
     (
@@ -202,7 +193,7 @@ test("progress and logged time reduce planned work without double deduction", as
   expect(afterProgressRisk.status).toBe(200);
   expect(afterProgressRisk.headers.get("cache-control")).toBe("no-store");
   expect(await afterProgressRisk.json()).toMatchObject({
-    algorithmVersion: "deterministic-v2",
+    algorithmVersion: "deterministic-v3",
     timeZone: "America/Guayaquil",
     risk: [{ activityId, remainingMinutes: 60 }],
   });
@@ -233,24 +224,19 @@ test("progress and logged time reduce planned work without double deduction", as
 
   expect(
     (
-      await app.request("/v1/time-entries/manual", {
-        method: "POST",
+      await app.request(`/v1/activities/${activityId}/progress`, {
+        method: "PATCH",
         headers: headers(cookieC),
-        body: JSON.stringify({
-          id: crypto.randomUUID(),
-          activityId,
-          minutes: 90,
-          endsAt: "2026-09-24T11:00:00.000Z",
-        }),
+        body: JSON.stringify({ version: 2, mutationId: crypto.randomUUID(), progressPercent: 75 }),
       })
     ).status,
-  ).toBe(201);
-  const afterTime = await preview();
-  expect(afterTime.status).toBe(201);
+  ).toBe(200);
+  const afterMoreProgress = await preview();
+  expect(afterMoreProgress.status).toBe(201);
   expect(await (await risk()).json()).toMatchObject({
     risk: [{ activityId, remainingMinutes: 30 }],
   });
-  const second = (await afterTime.json()) as {
+  const second = (await afterMoreProgress.json()) as {
     id: string;
     version: number;
     blocks: Array<{ id: string; startsAt: string; endsAt: string }>;
@@ -319,7 +305,7 @@ test("progress and logged time reduce planned work without double deduction", as
       await app.request(`/v1/activities/${activityId}/progress`, {
         method: "PATCH",
         headers: headers(cookieC),
-        body: JSON.stringify({ version: 2, mutationId: crypto.randomUUID(), progressPercent: 90 }),
+        body: JSON.stringify({ version: 3, mutationId: crypto.randomUUID(), progressPercent: 90 }),
       })
     ).status,
   ).toBe(200);
@@ -334,7 +320,7 @@ test("progress and logged time reduce planned work without double deduction", as
   const deleted = await app.request(`/v1/activities/${activityId}`, {
     method: "DELETE",
     headers: headers(cookieC),
-    body: JSON.stringify({ version: 3, mutationId: crypto.randomUUID() }),
+    body: JSON.stringify({ version: 4, mutationId: crypto.randomUUID() }),
   });
   expect(deleted.status).toBe(204);
   expect(await (await risk()).json()).toMatchObject({ risk: [], unscheduled: [] });
@@ -474,7 +460,7 @@ test("preview, edit, apply and history require owner and fresh source revision",
   };
   expect(draft).toMatchObject({
     id: input.id,
-    algorithmVersion: "deterministic-v2",
+    algorithmVersion: "deterministic-v3",
     version: 1,
     unscheduled: [],
     minSessionMinutes: 25,

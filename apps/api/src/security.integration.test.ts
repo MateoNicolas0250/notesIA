@@ -65,7 +65,6 @@ const privateRoutes: Route[] = [
   route("POST", "/v1/me/consents/ai/revoke"),
   route("GET", "/v1/activities"),
   route("GET", `/v1/activities/${id}`),
-  route("GET", `/v1/activities/${id}/history`),
   route("POST", "/v1/activities"),
   route("PATCH", `/v1/activities/${id}`),
   route("DELETE", `/v1/activities/${id}`),
@@ -100,20 +99,22 @@ const privateRoutes: Route[] = [
   route("PATCH", `/v1/plans/${id}/blocks/${otherId}`),
   route("DELETE", `/v1/plans/${id}/blocks/${otherId}`),
   ...["apply", "reject"].map((action) => route("POST", `/v1/plans/${id}/${action}`)),
-  route("GET", "/v1/time-entries"),
-  route("GET", "/v1/time-entries/active"),
-  route("GET", "/v1/time-entries/statistics?from=2026-10-05&through=2026-10-12"),
-  route("POST", "/v1/time-entries/start"),
-  route("POST", `/v1/time-entries/${id}/stop`),
-  route("POST", "/v1/time-entries/manual"),
   route("GET", "/v1/notifications"),
   route("POST", `/v1/notifications/${id}/read`),
   ...Object.keys(aiCases).map((useCase) => route("POST", `/v1/ai/${useCase}/suggestions`)),
   ...adminRoutes,
 ];
 
-// Tareas repetidas y «Un día diferente»: sus rutas se retiraron.
+// Tareas repetidas, «Un día diferente», historial de actividades y control de tiempo: sus rutas
+// se retiraron.
 const retiredRoutes: Route[] = [
+  route("GET", `/v1/activities/${id}/history`),
+  route("GET", "/v1/time-entries"),
+  route("GET", "/v1/time-entries/active"),
+  route("GET", "/v1/time-entries/statistics?from=2026-10-05&through=2026-10-12"),
+  route("POST", "/v1/time-entries/start"),
+  route("POST", `/v1/time-entries/${id}/stop`),
+  route("POST", "/v1/time-entries/manual"),
   route("GET", "/v1/activity-series"),
   route("GET", `/v1/activity-series/${id}`),
   route("POST", "/v1/activity-series"),
@@ -267,7 +268,7 @@ afterAll(async () => {
 });
 
 test("every private route rejects a request without a session", async () => {
-  expect(privateRoutes.length).toBeGreaterThan(80);
+  expect(privateRoutes.length).toBeGreaterThan(78);
   for (const item of privateRoutes) {
     const result = await request(item);
     expect([item.method, item.path, result.status, result.body.code]).toEqual([
@@ -358,10 +359,10 @@ test("another account cannot read or change owned work, notices or devices", asy
     headers: { cookie: otherCookie },
   });
   expect((await foreignActivities.json()) as { items: unknown[] }).toMatchObject({ items: [] });
-  for (const path of [`/v1/activities/${activityId}`, `/v1/activities/${activityId}/history`])
-    expect((await fetch(`${baseUrl}${path}`, { headers: { cookie: otherCookie } })).status).toBe(
-      404,
-    );
+  expect(
+    (await fetch(`${baseUrl}/v1/activities/${activityId}`, { headers: { cookie: otherCookie } }))
+      .status,
+  ).toBe(404);
   const foreignDelete = await fetch(`${baseUrl}/v1/activities/${activityId}`, {
     method: "DELETE",
     headers: { cookie: otherCookie, "content-type": "application/json" },

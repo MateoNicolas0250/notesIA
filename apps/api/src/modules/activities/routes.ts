@@ -5,9 +5,6 @@ import {
   activityCreateSchema,
   activityCursorSchema,
   activityDeleteSchema,
-  activityHistoryCursorSchema,
-  activityHistoryPageSchema,
-  activityHistorySchema,
   activityPageSchema,
   activityProgressSchema,
   activitySchema,
@@ -89,16 +86,14 @@ function toActivity(row: ActivityRow) {
   });
 }
 
-function decodeCursor(raw: string, key: "sortOrder" | "id") {
+function decodeCursor(raw: string) {
   if (raw.length > 256) throw new Error("Invalid cursor");
   const value: unknown = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"));
-  return key === "sortOrder"
-    ? BigInt(activityCursorSchema.parse(value).sortOrder)
-    : BigInt(activityHistoryCursorSchema.parse(value).id);
+  return BigInt(activityCursorSchema.parse(value).sortOrder);
 }
 
-function encodeCursor(value: bigint, key: "sortOrder" | "id") {
-  return Buffer.from(JSON.stringify({ [key]: value.toString() })).toString("base64url");
+function encodeCursor(sortOrder: bigint) {
+  return Buffer.from(JSON.stringify({ sortOrder: sortOrder.toString() })).toString("base64url");
 }
 
 export function registerActivityRoutes(app: Hono, dependencies: Dependencies) {
@@ -139,7 +134,7 @@ export function registerActivityRoutes(app: Hono, dependencies: Dependencies) {
     let cursor: bigint | null = null;
     if (rawCursor !== undefined) {
       try {
-        cursor = decodeCursor(rawCursor, "sortOrder");
+        cursor = decodeCursor(rawCursor);
       } catch {
         return error(422, "INVALID_CURSOR", "Cursor inválido.");
       }
@@ -169,7 +164,7 @@ export function registerActivityRoutes(app: Hono, dependencies: Dependencies) {
     return c.json(
       activityPageSchema.parse({
         items: pageRows.map(toActivity),
-        nextCursor: rows.length > 20 && last ? encodeCursor(last.sortOrder, "sortOrder") : null,
+        nextCursor: rows.length > 20 && last ? encodeCursor(last.sortOrder) : null,
       }),
     );
   });
@@ -237,46 +232,6 @@ export function registerActivityRoutes(app: Hono, dependencies: Dependencies) {
         ...counts,
         week: { ...week, due, completedDue, days: [...days.values()] },
         categories,
-      }),
-    );
-  });
-
-  app.get("/v1/activities/:id/history", async (c) => {
-    const session = await dependencies.getSession(c.req.raw.headers);
-    if (!session) return error(401, "AUTH_REQUIRED", "Inicia sesión para continuar.");
-    const id = c.req.param("id");
-    if (!z.uuid().safeParse(id).success)
-      return error(404, "ACTIVITY_NOT_FOUND", "Tarea no encontrada.");
-    const activity = await dependencies.activities.get(session.user.id, id);
-    if (!activity) return error(404, "ACTIVITY_NOT_FOUND", "Tarea no encontrada.");
-
-    const rawCursor = c.req.query("cursor");
-    let cursor: bigint | null = null;
-    if (rawCursor !== undefined) {
-      try {
-        cursor = decodeCursor(rawCursor, "id");
-      } catch {
-        return error(422, "INVALID_CURSOR", "Cursor inválido.");
-      }
-    }
-    const rows = await dependencies.activities.history(session.user.id, id, cursor);
-    const pageRows = rows.slice(0, 20);
-    const last = pageRows.at(-1);
-    return c.json(
-      activityHistoryPageSchema.parse({
-        items: pageRows.map((row) =>
-          activityHistorySchema.parse({
-            id: row.id.toString(),
-            mutationId: row.mutationId,
-            eventType: row.eventType,
-            beforeStatus: row.beforeStatus,
-            afterStatus: row.afterStatus,
-            beforeProgress: row.beforeProgress,
-            afterProgress: row.afterProgress,
-            createdAt: row.createdAt.toISOString(),
-          }),
-        ),
-        nextCursor: rows.length > 20 && last ? encodeCursor(last.id, "id") : null,
       }),
     );
   });

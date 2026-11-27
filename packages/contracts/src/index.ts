@@ -641,34 +641,6 @@ export const activityCursorSchema = z.strictObject({
   sortOrder: z.string().regex(/^[1-9]\d{0,18}$/),
 });
 
-export const activityHistorySchema = z.object({
-  id: z.string().regex(/^[1-9]\d*$/),
-  mutationId: z.uuid(),
-  eventType: z.enum([
-    "completed",
-    "reopened",
-    "cancelled",
-    "started",
-    "paused",
-    "progress_updated",
-    "deleted",
-  ]),
-  beforeStatus: activityStatusSchema,
-  afterStatus: activityStatusSchema,
-  beforeProgress: z.number().int().min(0).max(100),
-  afterProgress: z.number().int().min(0).max(100),
-  createdAt: z.iso.datetime(),
-});
-
-export const activityHistoryPageSchema = z.object({
-  items: z.array(activityHistorySchema),
-  nextCursor: z.string().nullable(),
-});
-
-export const activityHistoryCursorSchema = z.strictObject({
-  id: z.string().regex(/^[1-9]\d{0,18}$/),
-});
-
 export type Activity = z.infer<typeof activitySchema>;
 export type ActivityCreate = z.infer<typeof activityCreateSchema>;
 export type ActivityUpdate = z.infer<typeof activityUpdateSchema>;
@@ -919,57 +891,9 @@ export const planHistoryPageSchema = z.object({
 export type PlanPreview = z.infer<typeof planPreviewSchema>;
 export type PlanBlockEdit = z.infer<typeof planBlockEditSchema>;
 
-export const timeEntryStartSchema = z.strictObject({ id: z.uuid(), activityId: z.uuid() });
-export const timeEntryStopSchema = z.strictObject({
-  version: z.number().int().positive(),
-  mutationId: z.uuid(),
-});
-export const timeEntryManualSchema = z.strictObject({
-  id: z.uuid(),
-  activityId: z.uuid(),
-  minutes: z.number().int().min(1).max(1440),
-  endsAt: z.iso.datetime(),
-});
-export const timeEntrySchema = z.object({
-  id: z.uuid(),
-  activityId: z.uuid(),
-  source: z.enum(["timer", "manual"]),
-  startsAt: z.iso.datetime(),
-  endsAt: z.iso.datetime().nullable(),
-  durationSeconds: z.number().int().positive().nullable(),
-  version: z.number().int().positive(),
+export const notificationCursorSchema = z.strictObject({
   createdAt: z.iso.datetime(),
-});
-export const timeEntryPageSchema = z.object({
-  items: z.array(timeEntrySchema),
-  nextCursor: z.string().nullable(),
-});
-export const activeTimeEntrySchema = z.object({ item: timeEntrySchema.nullable() });
-export const timeEntryCursorSchema = z.strictObject({ createdAt: z.iso.datetime(), id: z.uuid() });
-export const timeStatisticsSchema = z.object({
-  from: z.iso.date(),
-  through: z.iso.date(),
-  timeZone: timeZoneSchema,
-  totalSeconds: z.number().int().nonnegative(),
-  weeks: z.array(
-    z.object({
-      weekStart: z.iso.date(),
-      seconds: z.number().int().nonnegative(),
-      completedActivities: z.number().int().nonnegative(),
-      dueActivities: z.number().int().nonnegative(),
-      overdueActivities: z.number().int().nonnegative(),
-      onTimeActivities: z.number().int().nonnegative(),
-      onTimePercent: z.number().int().min(0).max(100).nullable(),
-    }),
-  ),
-  activities: z.array(
-    z.object({
-      activityId: z.uuid(),
-      title: z.string(),
-      estimatedMinutes: z.number().int().positive().nullable(),
-      actualSeconds: z.number().int().nonnegative(),
-    }),
-  ),
+  id: z.uuid(),
 });
 
 export const notificationTypes = [

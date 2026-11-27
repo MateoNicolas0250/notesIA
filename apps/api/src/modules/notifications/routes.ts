@@ -1,4 +1,5 @@
 import {
+  notificationCursorSchema,
   notificationPageSchema,
   notificationPreferencesSchema,
   notificationPreferencesUpdateSchema,
@@ -6,7 +7,6 @@ import {
   notificationSchema,
   notificationUnreadSchema,
   type Problem,
-  timeEntryCursorSchema,
   versionSchema,
 } from "@notesia/contracts";
 import type { NotificationPreferenceRepository, NotificationRepository } from "@notesia/db";
@@ -96,7 +96,7 @@ export function registerNotificationRoutes(app: Hono, dependencies: Dependencies
     if (raw !== undefined) {
       try {
         if (raw.length > 256) throw new Error("Cursor too long");
-        const parsed = timeEntryCursorSchema.parse(
+        const parsed = notificationCursorSchema.parse(
           JSON.parse(Buffer.from(raw, "base64url").toString()),
         );
         cursor = { createdAt: parsed.createdAt, id: parsed.id };

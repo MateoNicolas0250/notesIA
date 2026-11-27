@@ -26,7 +26,6 @@ const statusLabels = {
 const entityLabels = {
   activity: "Tarea",
   progress: "Progreso",
-  time_entry: "Registro de tiempo",
   subtask: "Subtarea",
   event: "Hora ocupada",
 };
@@ -107,7 +106,8 @@ export function OfflineChangesScreen() {
         <Card key={item.id} mode="contained">
           <Card.Content style={styles.group}>
             <Text variant="titleMedium">
-              {entityLabels[item.entity as keyof typeof entityLabels] ?? item.entity} ·{" "}
+              {/* "Cambio": uno que guardó una versión anterior para una función retirada. */}
+              {entityLabels[item.entity as keyof typeof entityLabels] ?? "Cambio"} ·{" "}
               {operationLabels[item.operation as keyof typeof operationLabels] ?? item.operation}
             </Text>
             <Text>Estado: {statusLabels[item.status]}</Text>

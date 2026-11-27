@@ -186,7 +186,6 @@ add("DELETE", "/v1/me/push-devices/:id", undefined, undefined, [204]);
 add("GET", "/v1/activities", "activityPageSchema");
 add("GET", "/v1/activities/summary", "activitySummarySchema");
 add("GET", "/v1/activities/:id", "activitySchema");
-add("GET", "/v1/activities/:id/history", "activityHistoryPageSchema");
 add("POST", "/v1/activities", "activitySchema", "activityCreateSchema", [200, 201]);
 add("PATCH", "/v1/activities/:id", "activitySchema", "activityUpdateSchema");
 add("DELETE", "/v1/activities/:id", undefined, "activityDeleteSchema", [204]);
@@ -306,13 +305,6 @@ add("PATCH", "/v1/plans/:id/blocks/:blockId", "planSchema", "planBlockEditSchema
 add("DELETE", "/v1/plans/:id/blocks/:blockId", "planSchema", "planActionSchema");
 for (const action of ["apply", "reject"])
   add("POST", `/v1/plans/:id/${action}`, "planSchema", "planActionSchema");
-
-add("GET", "/v1/time-entries", "timeEntryPageSchema");
-add("GET", "/v1/time-entries/active", "activeTimeEntrySchema");
-add("GET", "/v1/time-entries/statistics", "timeStatisticsSchema");
-add("POST", "/v1/time-entries/start", "timeEntrySchema", "timeEntryStartSchema", [200, 201]);
-add("POST", "/v1/time-entries/:id/stop", "timeEntrySchema", "timeEntryStopSchema");
-add("POST", "/v1/time-entries/manual", "timeEntrySchema", "timeEntryManualSchema", [200, 201]);
 
 add("GET", "/v1/me/notification-preferences", "notificationPreferencesSchema");
 add(
@@ -506,7 +498,6 @@ const parameterName = (path: string, name: string) =>
         "calendar-events": "eventId",
         "availability-rules": "ruleId",
         plans: "planId",
-        "time-entries": "entryId",
         notifications: "notificationId",
         "push-devices": "deviceId",
         "privacy-documents": "documentId",
@@ -546,7 +537,6 @@ const queries: Record<string, object[]> = {
     dateQuery("dueFrom"),
     dateQuery("dueThrough"),
   ],
-  "/activities/{activityId}/history": [cursorQuery()],
   "/activities/{activityId}/subtasks": [archivedQuery(), cursorQuery()],
   "/calendar-events": [
     archivedQuery(),
@@ -557,8 +547,6 @@ const queries: Record<string, object[]> = {
   "/availability/capacity": rangeQuery(),
   "/risk-assessments": rangeQuery(),
   "/plans/history": [cursorQuery()],
-  "/time-entries": [cursorQuery()],
-  "/time-entries/statistics": rangeQuery(),
   "/notifications": [cursorQuery()],
   "/privacy/documents": [
     {

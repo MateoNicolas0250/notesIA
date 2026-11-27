@@ -24,7 +24,6 @@ import type {
   PushTokenCipher,
   ReportRepository,
   SubtaskRepository,
-  TimeEntryRepository,
 } from "@notesia/db";
 import {
   createTraceContext,
@@ -56,7 +55,6 @@ import { registerPrivacyRoutes } from "./modules/privacy/routes";
 import { registerPushDeviceRoutes } from "./modules/push-devices/routes";
 import { registerReportRoutes } from "./modules/reports/routes";
 import { registerSubtaskRoutes } from "./modules/subtasks/routes";
-import { registerTimeEntryRoutes } from "./modules/time-entries/routes";
 
 type AuthHandler = (request: Request) => Promise<Response>;
 const authOperationSet = new Set(
@@ -93,17 +91,9 @@ type PlanDependencies = {
   getSession(headers: Headers): Promise<Session | null>;
   plans: PlanRepository;
   preferences: PreferenceRepository;
-  timeEntries: TimeEntryRepository;
   activities: ActivityRepository;
   availability: AvailabilityRepository;
   events: CalendarEventRepository;
-  profiles: ProfileRepository;
-  now?(): Date;
-};
-type TimeEntryDependencies = {
-  getSession(headers: Headers): Promise<Session | null>;
-  timeEntries: TimeEntryRepository;
-  activities: ActivityRepository;
   profiles: ProfileRepository;
   now?(): Date;
 };
@@ -171,7 +161,8 @@ export function createApp(
   calendarEventDependencies?: CalendarEventDependencies,
   availabilityDependencies?: AvailabilityDependencies,
   planDependencies?: PlanDependencies,
-  timeEntryDependencies?: TimeEntryDependencies,
+  // Hueco del registro de tiempo retirado: conserva la posición de los argumentos siguientes.
+  _retiredDependencies?: undefined,
   idempotencyDependencies?: IdempotencyDependencies,
   notificationDependencies?: NotificationDependencies,
   privacyDependencies?: PrivacyDependencies,
@@ -484,7 +475,6 @@ export function createApp(
   if (calendarEventDependencies) registerCalendarEventRoutes(app, calendarEventDependencies);
   if (availabilityDependencies) registerAvailabilityRoutes(app, availabilityDependencies);
   if (planDependencies) registerPlanRoutes(app, planDependencies);
-  if (timeEntryDependencies) registerTimeEntryRoutes(app, timeEntryDependencies);
   if (notificationDependencies) registerNotificationRoutes(app, notificationDependencies);
   if (privacyDependencies) registerPrivacyRoutes(app, privacyDependencies);
   if (adminDependencies) registerAdminRoutes(app, adminDependencies);

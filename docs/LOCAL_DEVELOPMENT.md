@@ -70,7 +70,8 @@ subtareas y eventos fijos con nombres en inglés; `0008` renombra esquemas, tabl
 columnas, índices, restricciones y trigger al español sin tocar datos. `0009` a `0017`
 añaden disponibilidad, planes, tiempo real, progreso, preferencias, periodos,
 claves de idempotencia, outbox, avisos internos y revisión
-transaccional de sus fuentes. El rol
+transaccional de sus fuentes (`0071` retiró el tiempo real y el historial de
+actividades). El rol
 `notesia_app` solo tiene uso de los esquemas y operaciones sobre sus tablas. El perfil
 se crea dentro de la misma transacción que el usuario Better Auth mediante el trigger
 `usuarios_perfil_creado`.
@@ -106,12 +107,12 @@ actualiza aunque no haya trabajos disponibles.
 `0033` permite repetir una alerta de riesgo una vez vencido el enfriamiento.
 El worker serializa por evaluación activa y vuelve a comprobar la revisión antes de
 crear cada alerta; los índices de plazo y bloque siguen evitando sus duplicados.
-`0034` registra el evento `deleted` en el historial de actividades. La API marca
-`eliminado_en` sin romper referencias históricas; las consultas de agenda y el
-planificador excluyen esa actividad.
+`0034` añadió la eliminación lógica de actividades (su evento en el historial se
+retiró con `0071`). La API marca `eliminado_en` sin romper referencias; las
+consultas de agenda y el planificador excluyen esa actividad.
 `0035` guarda una evaluación de riesgo actual separada de `riesgos_plan`, que es
 el historial inmutable del plan. El worker la recalcula al cambiar la revisión
-de actividades, tiempo, disponibilidad o eventos y, sin cambios, cada 15 minutos
+de actividades, disponibilidad o eventos y, sin cambios, cada 15 minutos
 mientras haya un plan activo. Los avisos de riesgo usan esa evaluación si coincide
 con la revisión actual; una nueva entrada a nivel alto puede generar otro aviso
 incluso durante el enfriamiento del nivel alto anterior. Antes del primer cálculo
@@ -138,9 +139,9 @@ privado. La operación y el rollback están descritos en `docs/OBSERVABILITY.md`
 acotados y continuidad de traza. El rol de la app no puede borrar sus filas; el
 worker elimina el enlace cifrado al entregar, vencer o agotar reintentos. Su
 rollback manual se niega mientras exista cualquier registro.
-`0045` permite registrar la transición `cancelled` en el historial de actividades.
-Cancelar conserva el progreso y reactivar recupera `in_progress` cuando corresponde.
-La migración solo amplía la restricción del historial y no transforma datos.
+`0045` añadió la transición `cancelled`. Cancelar conserva el progreso y reactivar
+recupera `in_progress` cuando corresponde. La migración solo amplió una restricción
+del historial, retirado en `0071`, y no transformó datos.
 `0046` desactiva el canal push externo y elimina los tokens cifrados históricos.
 Las tablas se conservan para que la migración sea compatible con instalaciones
 existentes; no se exponen en la aplicación ni se procesan desde el worker.
@@ -212,6 +213,67 @@ migrado, añadir horas ocupadas sobre lo que no quiera usar. Las horas propias f
 del horario semanal no tienen equivalente. Estos borrados no avanzan la revisión de
 planificación: el worker rehace el plan en el siguiente cambio o día. La reversión
 manual recupera la estructura vacía y conserva las horas ocupadas creadas.
+
+`0071` retira el historial de actividades (`historial_actividades`, la pantalla «Ver
+historial» y `GET /v1/activities/:id/history`) y el control de tiempo
+(`registros_tiempo` y las rutas `/v1/time-entries`). El Excel de la cuenta ya no trae
+esas dos hojas.
+
+- Cada actividad guarda en `ultima_mutacion_id` y `ultima_mutacion_tipo` su último
+  cambio de estado, avance o eliminación, copiado del historial: así se siguen
+  reconociendo los reenvíos de la cola sin conexión. Basta el último, porque un
+  reenvío solo se acepta mientras la versión sea la que dejó ese cambio. Única
+  diferencia: un identificador de mutación reutilizado a propósito en otra tarea u
+  otro cambio posterior (la app no lo hace) se valida como un cambio nuevo, con su
+  versión, en lugar de rechazarse por repetido.
+- El tiempo de los registros cerrados pasa al avance de las tareas abiertas
+  (también las archivadas) con estimación, sin bajarlo ni completarlas. No cambian
+  las completadas, canceladas, eliminadas o sin estimación, ni cuentan los
+  cronómetros abiertos. Se elige el avance (99 % como máximo) cuyo trabajo restante
+  queda más cerca del que calculaba el planificador sin bajar de él.
+- Cada tarea con avance nuevo salta 1000 versiones y avanza la revisión del plan, así
+  que el worker lo rehace. Un cambio suyo que siguiera en la cola sin conexión,
+  incluso uno ya aplicado cuya respuesta se perdió, queda como conflicto en
+  «Cambios sin conexión»: no se aplica ni se repite. Subir solo una versión no
+  bastaba, porque la cola encadena versiones y admite 100 cambios. En las demás
+  tareas los reenvíos responden igual que antes.
+- El planificador pasa a `deterministic-v3`: el trabajo restante es
+  `ceil(estimado × (100 − avance) / 100)`. Para las tareas sin tiempo registrado el
+  resultado es el mismo que antes.
+
+Diferencias del trabajo restante respecto a antes de migrar:
+
+| Caso | Diferencia |
+|---|---|
+| Estimación de hasta 100 min | Ninguna. |
+| Estimación mayor | Puede quedar hasta `ceil(estimación / 100) − 1` min más, nunca menos: 2 min hasta 240 de estimación, 4 hasta 480 y 14 hasta 1440. |
+| Tiempo registrado igual o mayor que lo estimado | Antes no se planificaba. Ahora queda al 99 % con `ceil(estimación / 100)` min (1 min hasta 100; 15 con 1440). Si es menos que la sesión mínima aparece sin ubicar y, con fecha límite, en riesgo alto (puede generar un aviso). Se resuelve completando la tarea. |
+| Reabrir una completada o reactivar una cancelada | El tiempo registrado antes ya no descuenta. |
+| Añadir o cambiar la estimación, o bajar el avance | El trabajo restante sale solo del avance. |
+
+Se aplica con la API y el worker detenidos, con respaldo previo (es la única copia del
+historial y del tiempo) y publicando juntos API, worker, panel y APK. La reversión
+manual recupera las dos tablas vacías; el avance sumado se queda. Para ver antes de
+migrar qué tareas cambiarán, ejecutar como `postgres` (`supera`: quedarán al 99 %;
+con estimaciones de más de 100 min alguna puede no cambiar por redondeo):
+
+```sql
+with registrado as (
+  select usuario_id, actividad_id, sum(duracion_segundos) / 60 as minutos
+  from dominio.registros_tiempo
+  where termina_en is not null
+  group by usuario_id, actividad_id
+)
+select a.usuario_id, a.id, a.minutos_estimados, a.porcentaje_progreso, r.minutos,
+  r.minutos >= a.minutos_estimados as supera
+from dominio.actividades a
+join registrado r on r.usuario_id = a.usuario_id and r.actividad_id = a.id
+where a.eliminado_en is null and a.estado not in ('completed', 'cancelled')
+  and a.minutos_estimados is not null
+  and greatest(0, a.minutos_estimados - r.minutos)
+    < (a.minutos_estimados::bigint * (100 - a.porcentaje_progreso) + 99) / 100
+order by a.usuario_id, a.id;
+```
 
 `db:test:migration-data:local` crea una base temporal hasta `0066`, la llena con las
 filas sintéticas de `packages/db/scripts/migration-data-seed.sql`, aplica lo pendiente
@@ -395,7 +457,7 @@ deduplicación del receptor forma parte del contrato operativo.
 
 El móvil ofrece los flujos funcionales del MVP: cuenta, perfil, privacidad,
 periodos, materias, actividades y estados, subtareas, eventos, agenda
-diaria/semanal/mensual, disponibilidad, planes, riesgo, tiempo, estadísticas,
+diaria/semanal/mensual, disponibilidad, planes, riesgo, estadísticas,
 notificaciones, preferencias, cuenta, sincronización offline e IA. La barra
 principal enlaza Inicio, Agenda, Actividades, Materias y Perfil; Herramientas da
 acceso al resto. La cookie se guarda en Android Keystore/iOS Keychain y SQLite
@@ -476,30 +538,20 @@ plist y referencias del proyecto, pero no se declara un build iOS aprobado.
   actuales y las preferencias. Conserva los bloques bloqueados solo si el plan activo
   sigue vigente para esa revisión, rango y límites. No crea otra versión del plan.
   `through` es exclusivo y el rango máximo es 31 días.
-- El plan descuenta del estimado los minutos de sesiones cerradas y registros manuales.
-  El progreso parcial se registra con historial y versión; el estimado restante se
-  calcula con tiempo real para evitar contar ambos indicadores dos veces.
+- El trabajo restante de cada tarea es su estimación por lo que falta de avance,
+  redondeado hacia arriba. Una actividad sin minutos pendientes no recibe riesgo
+  actual. El worker recalcula el riesgo de un plan activo tras cambiar las fuentes;
+  los avisos esperan la evaluación de la nueva revisión. El historial del plan no se
+  modifica.
 
-## Registro de tiempo en API
+## Progreso y preferencias en API
 
-- `POST /v1/time-entries/start` inicia una sesión con tiempo del servidor. Solo puede
-  haber una abierta por usuario. `POST /v1/time-entries/:id/stop` la cierra con
-  `version` y `mutationId`; repetir exactamente el cierre devuelve la misma sesión.
-- `POST /v1/time-entries/manual` añade minutos con UUID del cliente y fecha de fin.
-  `GET /v1/time-entries/active` devuelve `{ "item": null }` si no hay sesión abierta.
-- `GET /v1/time-entries` pagina registros; `GET /v1/time-entries/statistics?from=...&through=...`
-  agrega segundos por semana local y materia, además de actividades completadas,
-  plazos vencidos y entregas a tiempo por semana local. `onTimePercent` divide
-  entregas a tiempo entre plazos transcurridos; es `null` si no hubo plazos.
-  El rango máximo es 31 días, con `through` exclusivo.
 - `PATCH /v1/activities/:id/progress` actualiza el porcentaje de 0 a 100 con
-  `version` y `mutationId`, incluyendo historial y transición de estado.
-- Al planificar, el trabajo restante toma el menor valor entre la estimación
-  pendiente según progreso y según tiempo registrado; no resta ambos valores
-  acumulativamente. Una actividad sin minutos pendientes no recibe riesgo actual.
-  El worker recalcula el riesgo de un plan activo tras cambiar las fuentes; los
-  avisos esperan la evaluación de la nueva revisión. El historial del plan no
-  se modifica.
+  `version` y `mutationId` y ajusta el estado. Reenviar el último cambio de avance,
+  estado (`complete`, `reopen`, `cancel`, `start`, `pause`) o eliminación de una
+  tarea, con el mismo cuerpo, devuelve el resultado sin aplicarlo otra vez mientras
+  ningún cambio posterior haya subido su versión; en otro caso responde conflicto
+  (`404` si la tarea ya está eliminada).
 - `GET/PATCH /v1/me/preferences` consulta y actualiza límites de sesión,
   notificaciones y horas silenciosas con control de versión. `notificationsEnabled`
   controla los avisos del buzón. El contrato todavía devuelve el campo histórico

@@ -1,4 +1,3 @@
-import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
@@ -86,14 +85,9 @@ export const activities = domainSchema.table("actividades", {
   version: integer("version").notNull().default(1),
   createdAt: timestamp("creado_en", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("actualizado_en", { withTimezone: true }).notNull().defaultNow(),
-});
-
-export const activityHistory = domainSchema.table("historial_actividades", {
-  id: bigint("id", { mode: "bigint" }).primaryKey().generatedAlwaysAsIdentity(),
-  userId: uuid("usuario_id").notNull(),
-  activityId: uuid("actividad_id").notNull(),
-  mutationId: uuid("mutacion_id").notNull(),
-  eventType: text("tipo_evento", {
+  // Último cambio de estado, avance o eliminación: con él se reconoce su reenvío sin conexión.
+  lastMutationId: uuid("ultima_mutacion_id"),
+  lastMutationType: text("ultima_mutacion_tipo", {
     enum: [
       "completed",
       "reopened",
@@ -103,12 +97,7 @@ export const activityHistory = domainSchema.table("historial_actividades", {
       "progress_updated",
       "deleted",
     ],
-  }).notNull(),
-  beforeStatus: text("estado_anterior").notNull(),
-  afterStatus: text("estado_posterior").notNull(),
-  beforeProgress: smallint("progreso_anterior").notNull(),
-  afterProgress: smallint("progreso_posterior").notNull(),
-  createdAt: timestamp("creado_en", { withTimezone: true }).notNull().defaultNow(),
+  }),
 });
 
 export const subtasks = domainSchema.table("subtareas", {
@@ -232,26 +221,6 @@ export const planRisks = domainSchema.table("riesgos_plan", {
   marginMinutes: integer("minutos_margen").notNull(),
   level: text("nivel", { enum: ["low", "medium", "high"] }).notNull(),
   reasons: text("razones").array().notNull(),
-});
-
-export const timeEntries = domainSchema.table("registros_tiempo", {
-  id: uuid("id").primaryKey(),
-  userId: uuid("usuario_id")
-    .notNull()
-    .references(() => authUsers.id, { onDelete: "cascade" }),
-  activityId: uuid("actividad_id")
-    .notNull()
-    .references(() => activities.id, { onDelete: "cascade" }),
-  source: text("origen", { enum: ["timer", "manual"] }).notNull(),
-  startsAt: timestamp("inicia_en", { withTimezone: true }).notNull(),
-  endsAt: timestamp("termina_en", { withTimezone: true }),
-  // Columna generada en la base a partir de inicia_en y termina_en.
-  durationSeconds: integer("duracion_segundos").generatedAlwaysAs(
-    sql`case when termina_en is null then null else greatest(1, floor(extract(epoch from (termina_en - inicia_en))))::integer end`,
-  ),
-  lastStopMutationId: uuid("ultima_mutacion_cierre"),
-  version: integer("version").notNull().default(1),
-  createdAt: timestamp("creado_en", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const idempotencyKeys = domainSchema.table("claves_idempotencia", {

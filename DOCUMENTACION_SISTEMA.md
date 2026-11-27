@@ -40,9 +40,9 @@ Una lista de tareas informa qué hay que hacer, pero no responde si el tiempo di
 - centralizar actividades académicas, personales y cotidianas;
 - convertir trabajo estimado en bloques realizables;
 - anticipar déficit de tiempo;
-- registrar tiempo real y progreso;
+- registrar el avance de cada tarea;
 - reorganizar el plan cuando cambian sus fuentes;
-- conservar el control, privacidad e historial del estudiante.
+- conservar el control y la privacidad del estudiante.
 
 ## 4. Alcance del producto
 
@@ -52,12 +52,12 @@ Una lista de tareas informa qué hay que hacer, pero no responde si el tiempo di
 - recuperación de contraseña y segundo factor para personal administrativo;
 - perfil, avatar, idioma, zona horaria y preferencias;
 - aceptación versionada de términos, privacidad e IA;
-- actividades, subtareas e historial;
+- actividades y subtareas;
 - franjas de estudio y horas ocupadas;
 - agenda diaria, semanal y mensual;
 - planificación determinística, edición de borradores e historial de planes;
 - planificación automática del worker para usuarios con onboarding terminado;
-- temporizador, tiempo manual, progreso y estadísticas;
+- progreso por tarea y resumen semanal del avance;
 - riesgo actual y avisos;
 - asistente de IA con acciones propuestas que el usuario revisa;
 - notificaciones internas y push mediante Firebase Cloud Messaging;
@@ -81,7 +81,7 @@ Una lista de tareas informa qué hay que hacer, pero no responde si el tiempo di
 
 | Actor | Responsabilidades y acceso |
 |---|---|
-| Estudiante | Gestiona su perfil, horario, tareas, tiempo, planes, IA, avisos, reportes y privacidad. Solo accede a recursos asociados a su `user_id`. |
+| Estudiante | Gestiona su perfil, horario, tareas, planes, IA, avisos, reportes y privacidad. Solo accede a recursos asociados a su `user_id`. |
 | Soporte | Accede al panel con MFA. Consulta usuarios y gestiona reportes. No administra proveedores, roles ni documentos. |
 | Administrador | Accede al panel con MFA y sesión reciente. Gestiona cuentas, roles, IA, avisos, documentos, auditoría y salud. |
 | Worker | Procesa outbox, correo, push, avisos programados, planificación, riesgo, eliminación y limpieza. |
@@ -130,10 +130,8 @@ flowchart LR
 | RF-ACT-01 | Crear, consultar, editar y eliminar lógicamente actividades propias. |
 | RF-ACT-02 | Clasificar actividades como tarea académica, examen, personal o rutina. |
 | RF-ACT-03 | Mantener prioridad, inicio mínimo, plazo, estimación, progreso y estado. |
-| RF-ACT-04 | Ejecutar transiciones comenzar, pausar, completar, cancelar y reabrir con historial. |
+| RF-ACT-04 | Ejecutar transiciones comenzar, pausar, completar, cancelar y reabrir, sin aplicar dos veces su reenvío sin conexión. |
 | RF-ACT-05 | Dividir una actividad en subtareas versionadas. |
-| RF-TIME-01 | Iniciar una sola sesión de tiempo abierta por usuario y detenerla con tiempo del servidor. |
-| RF-TIME-02 | Registrar tiempo manual y consultar estadísticas en rangos de hasta 31 días. |
 
 ### 6.3 Horario, planificación y riesgo
 
@@ -317,8 +315,6 @@ erDiagram
     USUARIO ||--o{ ROL_USUARIO : posee
     USUARIO ||--o{ ACTIVIDAD : gestiona
     ACTIVIDAD ||--o{ SUBTAREA : contiene
-    ACTIVIDAD ||--o{ HISTORIAL_ACTIVIDAD : registra
-    ACTIVIDAD ||--o{ REGISTRO_TIEMPO : mide
     USUARIO ||--o{ EVENTO_CALENDARIO : bloquea
     USUARIO ||--o{ REGLA_DISPONIBILIDAD : define
     USUARIO ||--o{ PLAN : posee
@@ -357,8 +353,6 @@ stateDiagram-v2
 - Toda entidad personal pertenece a un usuario y se consulta con `id + user_id`.
 - El plazo expresa cuándo debe terminar el trabajo; no representa un bloque de trabajo.
 - El progreso está entre 0 y 100; completar fija 100 y `completedAt`.
-- Solo puede existir una sesión de tiempo abierta por usuario.
-- El tiempo real se deriva de registros cerrados; su duración la genera PostgreSQL.
 - Las horas ocupadas y bloques bloqueados restan capacidad.
 - Un bloque debe caber en disponibilidad, no solaparse, respetar el plazo y no exceder el trabajo restante.
 - Solo existe un plan activo por usuario.
@@ -371,7 +365,7 @@ stateDiagram-v2
 
 - actividades pendientes y su fecha de creación;
 - prioridad, plazo e inicio mínimo;
-- estimación, progreso y tiempo registrado;
+- estimación y progreso;
 - reglas de disponibilidad;
 - horas ocupadas y bloques bloqueados;
 - zona horaria;
@@ -380,7 +374,7 @@ stateDiagram-v2
 
 ### 11.2 Algoritmo
 
-La versión vigente se identifica como `deterministic-v2`.
+La versión vigente se identifica como `deterministic-v3` (desde la migración 0071 el trabajo restante ya no descuenta tiempo registrado).
 
 ```mermaid
 flowchart TD
@@ -399,9 +393,7 @@ flowchart TD
 Trabajo restante:
 
 ```text
-por_progreso = ceil(estimado × (100 - progreso) / 100)
-por_tiempo   = max(0, estimado - floor(segundos_registrados / 60))
-restante     = min(por_progreso, por_tiempo)
+restante = ceil(estimado × (100 - progreso) / 100)
 ```
 
 Riesgo:
@@ -458,12 +450,11 @@ Esta conducta está implementada en `apps/worker/src/auto-planner.ts`, pero cont
 | CU-01 | Estudiante | Registrar y verificar cuenta | Cuenta activa sin sesión automática tras verificar. |
 | CU-02 | Estudiante | Iniciar/cerrar sesión | Cookie protegida y sesión revocable. |
 | CU-03 | Estudiante | Completar onboarding | Perfil configurado, horario guardado y planificación habilitada. |
-| CU-04 | Estudiante | Gestionar actividad | Actividad versionada e historial de transiciones. |
+| CU-04 | Estudiante | Gestionar actividad | Actividad versionada con su estado y avance. |
 | CU-05 | Estudiante | Gestionar subtareas | Desglose versionado ligado a la actividad. |
 | CU-07 | Estudiante | Configurar horario | Capacidad semanal. |
 | CU-08 | Estudiante | Registrar hora ocupada | Intervalo que el planificador descuenta. |
 | CU-09 | Estudiante | Generar y aplicar plan | Plan validado, activo y con historial. |
-| CU-10 | Estudiante | Registrar tiempo | Sesión o entrada manual asociada a actividad. |
 | CU-11 | Estudiante | Consultar progreso/riesgo | Métricas, trabajo no asignado y alertas. |
 | CU-12 | Estudiante | Usar asistente | Respuesta y acciones propuestas para revisión. |
 | CU-13 | Estudiante | Gestionar privacidad | Consentimiento, exportación y eliminación. |
@@ -563,13 +554,12 @@ Ejemplo:
 | Salud | `GET /health`, `GET /ready` |
 | Auth | sesión, registro, login, logout, verificación, recuperación y TOTP bajo `/auth/*` |
 | Perfil | `GET /me`, `PATCH /me/profile`, onboarding y preferencias |
-| Actividades | CRUD, resumen, historial, progreso y transiciones bajo `/activities` |
+| Actividades | CRUD, resumen, progreso y transiciones bajo `/activities` |
 | Subtareas | lista, alta, detalle, edición, archivo y restauración bajo la actividad |
 | Horas ocupadas | CRUD, archivo y restauración en `/calendar-events` |
 | Disponibilidad | reglas y capacidad en `/availability-*` |
 | Planes | preview, plan activo, historial, detalle, bloques, apply y reject |
 | Riesgo | `GET /risk-assessments` |
-| Tiempo | lista, sesión activa, start, stop, manual y estadísticas |
 | Avisos | lista, contador, leído, todos leídos y preferencias |
 | Push | lista, registro y baja en `/me/push-devices` |
 | IA | sugerencias por caso, onboarding, sesiones, turnos y decisiones del asistente |
@@ -606,7 +596,7 @@ Las rutas de auth, admin, IA, consentimiento, exportación y eliminación tienen
 |---|---|
 | Auth | `usuarios`, `cuentas`, `almacen_seguro`, `segundos_factores`, `roles_usuario`, correos cifrados de verificación/recuperación |
 | Perfil | `perfiles_usuario`, `preferencias_usuario`, `preferencias_avisos` |
-| Trabajo | `actividades`, `subtareas`, `historial_actividades`, `registros_tiempo` |
+| Trabajo | `actividades`, `subtareas` |
 | Horario | `eventos_calendario`, `reglas_disponibilidad` |
 | Planificación | `revisiones_planificacion`, `planes`, `bloques_plan`, `trabajo_no_asignado`, `riesgos_plan`, `riesgos_actuales`, `planificacion_automatica` |
 | IA | `proveedores_ia`, `rutas_ia`, `uso_ia`, `transiciones_ia`, `sin_respuesta_ia`, `sesiones_asistente`, `sugerencias_asistente` |
@@ -617,9 +607,9 @@ Las rutas de auth, admin, IA, consentimiento, exportación y eliminación tienen
 ### 14.3 Restricciones destacadas
 
 - un solo plan activo por usuario mediante índice parcial;
-- una sola sesión de tiempo abierta por usuario;
 - exclusión de solapamiento entre bloques activos;
 - duración y progreso válidos;
+- última mutación de una actividad y su tipo, siempre juntos;
 - fin posterior a inicio;
 - plazo no anterior a inicio mínimo;
 - rutas IA únicas por caso de uso;
@@ -627,7 +617,7 @@ Las rutas de auth, admin, IA, consentimiento, exportación y eliminación tienen
 - actividad, evento, regla y perfil con versión positiva;
 - credenciales, push y tokens cifrados antes de persistir.
 
-Las 70 migraciones de `packages/db/migrations` son la fuente de verdad evolutiva. `database/schema.sql` es un DDL histórico incompleto y no representa por sí solo el estado actual.
+Las 71 migraciones de `packages/db/migrations` son la fuente de verdad evolutiva. `database/schema.sql` es un DDL histórico incompleto y no representa por sí solo el estado actual.
 
 ## 15. Offline y sincronización móvil
 

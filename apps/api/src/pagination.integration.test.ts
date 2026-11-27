@@ -2,17 +2,13 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  createActivityRepository,
   createAdminRepository,
   createNotificationRepository,
   createPlanRepository,
-  createProfileRepository,
-  createTimeEntryRepository,
 } from "@notesia/db";
 import { Hono } from "hono";
 import { Client, Pool } from "pg";
 import { registerNotificationRoutes } from "./modules/notifications/routes";
-import { registerTimeEntryRoutes } from "./modules/time-entries/routes";
 
 const source = process.env.DATABASE_URL;
 if (!source) throw new Error("DATABASE_URL is required for pagination tests");
@@ -86,15 +82,6 @@ beforeAll(async () => {
     },
     notifications: createNotificationRepository(runtime),
   });
-  registerTimeEntryRoutes(app, {
-    getSession: async (headers) => {
-      const id = headers.get("x-test-user");
-      return id === owner || id === other ? { user: { id } } : null;
-    },
-    timeEntries: createTimeEntryRepository(runtime),
-    activities: createActivityRepository(runtime),
-    profiles: createProfileRepository(runtime),
-  });
 });
 
 afterAll(async () => {
@@ -135,42 +122,6 @@ test("notification cursor preserves PostgreSQL microseconds across pages", async
 function preciseTime(index: number) {
   return `2026-09-24T12:00:00.${String(index).padStart(6, "0")}Z`;
 }
-
-test("time entry cursor preserves PostgreSQL microseconds across pages", async () => {
-  for (let index = 0; index < 21; index++) {
-    await seed.query(
-      `insert into dominio.registros_tiempo
-       (id, usuario_id, actividad_id, origen, inicia_en, termina_en,
-        creado_en)
-       values ($1,$2,$3,'manual',
-         '2026-09-24T11:00:00Z'::timestamptz + $5::integer * interval '1 minute',
-         '2026-09-24T11:01:00Z'::timestamptz + $5::integer * interval '1 minute',
-         $4::timestamptz)`,
-      [crypto.randomUUID(), owner, activity, preciseTime(index), index],
-    );
-  }
-  const first = await app.request("/v1/time-entries", { headers: { "x-test-user": owner } });
-  const firstPage = (await first.json()) as {
-    items: Array<{ id: string }>;
-    nextCursor: string | null;
-  };
-  expect(firstPage.items).toHaveLength(20);
-  const encoded = JSON.parse(Buffer.from(firstPage.nextCursor ?? "", "base64url").toString()) as {
-    createdAt: string;
-  };
-  expect(encoded.createdAt).toBe(preciseTime(1));
-  const second = await app.request(`/v1/time-entries?cursor=${firstPage.nextCursor}`, {
-    headers: { "x-test-user": owner },
-  });
-  const secondPage = (await second.json()) as {
-    items: Array<{ id: string }>;
-    nextCursor: string | null;
-  };
-  expect(secondPage.items).toHaveLength(1);
-  expect(new Set([...firstPage.items, ...secondPage.items].map((item) => item.id)).size).toBe(21);
-  const foreign = await app.request("/v1/time-entries", { headers: { "x-test-user": other } });
-  expect(((await foreign.json()) as { items: unknown[] }).items).toHaveLength(0);
-});
 
 test("plan history cursor visits every plan with microsecond timestamps", async () => {
   for (let index = 0; index < 21; index++) {

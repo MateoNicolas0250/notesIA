@@ -5,7 +5,6 @@ import {
   createPlanRepository,
   createPreferenceRepository,
   createProfileRepository,
-  createTimeEntryRepository,
 } from "@notesia/db";
 import {
   computePlanning,
@@ -34,7 +33,6 @@ export function createAutoPlanner(pool: Pool) {
   const plans = createPlanRepository(pool);
   const preferences = createPreferenceRepository(pool);
   const profiles = createProfileRepository(pool);
-  const timeEntries = createTimeEntryRepository(pool);
 
   const remember = (userId: string, revision: string, today: string) =>
     pool.query(
@@ -86,17 +84,15 @@ export function createAutoPlanner(pool: Pool) {
       const through = shiftLocalDate(today, AUTO_PLAN_DAYS);
       const startsAt = localDayBounds(from, profile.timeZone).startsAt;
       const endsAt = localDayBounds(through, profile.timeZone).startsAt;
-      const [rules, busy, pending, logged] = await Promise.all([
+      const [rules, busy, pending] = await Promise.all([
         availability.listRules(userId),
         events.listInRange(userId, { startsAt: new Date(startsAt), endsAt: new Date(endsAt) }),
         activities.listForPlanning(userId),
-        timeEntries.sumByActivity(userId),
       ]);
       if (pending.length > 500) {
         await remember(userId, revision, today);
         return { kind: "skipped" as const };
       }
-      const loggedSeconds = new Map(logged.map((row) => [row.activityId, Number(row.seconds)]));
       const limits = {
         minSessionMinutes: prefs.minSessionMinutes,
         maxSessionMinutes: prefs.maxSessionMinutes,
@@ -120,7 +116,6 @@ export function createAutoPlanner(pool: Pool) {
               remainingMinutes: remainingWorkMinutes({
                 estimatedMinutes: activity.estimatedMinutes ?? 0,
                 progressPercent: activity.progressPercent,
-                loggedSeconds: loggedSeconds.get(activity.id) ?? 0,
               }),
               priority: activity.priority,
               startAfterAt: activity.startAfterAt?.toISOString() ?? null,

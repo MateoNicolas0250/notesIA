@@ -37,7 +37,7 @@ const hours = (minutes: number) =>
 
 /**
  * Una tarea abierta: lo esencial arriba, su progreso, su estado y sus
- * subtareas. Editar, historial, archivar y eliminar están en el menú ⋮.
+ * subtareas. Editar y eliminar están en el menú ⋮.
  */
 export function TaskDetail({ activity, profile }: { activity: Activity; profile: Profile }) {
   const theme = useTheme();

@@ -3,7 +3,6 @@ import {
   type ActivityUpdate,
   activityCreateSchema,
   activityDeleteSchema,
-  activityHistoryPageSchema,
   activityPageSchema,
   activityProgressSchema,
   activitySchema,
@@ -145,15 +144,6 @@ export function transitionActivity(
       baseVersion: version,
     },
   });
-}
-
-export function listActivityHistory(id: string, cursor?: string) {
-  const query = new URLSearchParams();
-  if (cursor) query.set("cursor", cursor);
-  return requestJson(
-    `/activities/${encodeURIComponent(id)}/history?${query.toString()}`,
-    activityHistoryPageSchema,
-  );
 }
 
 export function getActivitySummary() {
