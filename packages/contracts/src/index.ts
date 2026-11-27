@@ -310,20 +310,12 @@ export const authSessionSchema = z
         email: z.email(),
         name: z.string(),
         emailVerified: z.boolean(),
-        twoFactorEnabled: z.boolean().optional(),
       })
       .passthrough(),
   })
   .passthrough()
   .nullable();
-export const authSignInResultSchema = z
-  .object({ twoFactorRedirect: z.boolean().optional() })
-  .passthrough();
-export const twoFactorEnableResultSchema = z.object({
-  method: z.literal("totp"),
-  totpURI: z.string().startsWith("otpauth://"),
-  backupCodes: z.array(z.string().min(1)).min(1),
-});
+export const authSignInResultSchema = z.object({}).passthrough();
 
 export const adminUserSuspensionSchema = z
   .strictObject({
@@ -347,7 +339,6 @@ export const adminUserSchema = z.object({
 /** Ficha completa de una cuenta para el panel. */
 export const adminUserDetailSchema = adminUserSchema.extend({
   emailVerified: z.boolean(),
-  twoFactorEnabled: z.boolean(),
   updatedAt: z.iso.datetime(),
   profile: z
     .object({

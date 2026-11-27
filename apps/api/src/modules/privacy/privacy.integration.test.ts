@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { createHmac } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { legalDocuments } from "@notesia/contracts";
@@ -223,30 +222,6 @@ function post(path: string, cookie: string, data?: unknown) {
   });
 }
 
-function totpFromUri(uri: string) {
-  const secret = new URL(uri).searchParams.get("secret");
-  if (!secret) throw new Error("TOTP secret missing from enrollment URI");
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  const bytes: number[] = [];
-  let bits = 0;
-  let value = 0;
-  for (const symbol of secret.toUpperCase().replaceAll("=", "")) {
-    const digit = alphabet.indexOf(symbol);
-    if (digit < 0) throw new Error("Invalid TOTP secret");
-    value = (value << 5) | digit;
-    bits += 5;
-    if (bits >= 8) {
-      bits -= 8;
-      bytes.push((value >> bits) & 255);
-    }
-  }
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
-  const digest = createHmac("sha1", Buffer.from(bytes)).update(counter).digest();
-  const offset = digest[digest.length - 1] & 15;
-  return ((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000).toString().padStart(6, "0");
-}
-
 const document = (type: "terms" | "privacy" | "ai") =>
   legalDocuments.find((item) => item.type === type) as (typeof legalDocuments)[number];
 
@@ -387,12 +362,14 @@ test("only an administrator reaches the panel and old document actions keep thei
   expect(
     (await app.request("/v1/admin/audit", { headers: { cookie: studentCookie } })).status,
   ).toBe(403);
-  const beforeMfa = await app.request("/v1/admin/audit", {
+  // El panel no admite una sesión abierta antes de recibir el rol.
+  const beforeSignIn = await app.request("/v1/admin/audit", {
     headers: { cookie: adminCookie },
   });
-  expect(beforeMfa.status).toBe(403);
-  expect(await beforeMfa.json()).toMatchObject({ code: "MFA_REQUIRED" });
-  const enrollment = await app.request("/v1/auth/two-factor/enable", {
+  expect(beforeSignIn.status).toBe(403);
+  expect(await beforeSignIn.json()).toMatchObject({ code: "FRESH_SESSION_REQUIRED" });
+  // No hay segundo factor: la contraseña abre el panel y sus rutas ya no existen.
+  const removedRoute = await app.request("/v1/auth/two-factor/enable", {
     method: "POST",
     headers: {
       cookie: adminCookie,
@@ -401,92 +378,18 @@ test("only an administrator reaches the panel and old document actions keep thei
     },
     body: JSON.stringify({ password: "PrivacyIntegration2026!", method: "totp" }),
   });
-  expect(enrollment.status).toBe(200);
-  const setup = (await enrollment.json()) as {
-    method: string;
-    totpURI: string;
-    backupCodes: string[];
-  };
-  expect(setup.method).toBe("totp");
-  expect(setup.backupCodes.length).toBeGreaterThan(0);
-  const storedFactor = await seed.query<{ secret: string; backupCodes: string }>(
-    `SELECT secreto AS secret, codigos_respaldo AS "backupCodes"
-     FROM autenticacion.segundos_factores WHERE usuario_id = $1`,
-    [actorId],
-  );
-  expect(
-    storedFactor.rows[0]?.secret.includes(new URL(setup.totpURI).searchParams.get("secret") ?? ""),
-  ).toBe(false);
-  expect(storedFactor.rows[0]?.backupCodes.includes(setup.backupCodes[0] ?? "")).toBe(false);
-  const verified = await app.request("/v1/auth/two-factor/verify-totp", {
-    method: "POST",
-    headers: {
-      cookie: adminCookie,
-      origin: "http://127.0.0.1:3000",
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({ code: totpFromUri(setup.totpURI), trustDevice: false }),
-  });
-  expect(verified.status).toBe(200);
-  const rotatedCookie = verified.headers.get("set-cookie")?.split(";")[0] ?? "";
-  expect(rotatedCookie).toBeTruthy();
-  expect((await app.request("/v1/admin/audit", { headers: { cookie: adminCookie } })).status).toBe(
-    401,
-  );
-  adminCookie = rotatedCookie;
-  expect((await app.request("/v1/admin/audit", { headers: { cookie: adminCookie } })).status).toBe(
-    200,
-  );
-  const renewedCodes = await app.request("/v1/auth/two-factor/generate-backup-codes", {
-    method: "POST",
-    headers: {
-      cookie: adminCookie,
-      origin: "http://127.0.0.1:3000",
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({ password: "PrivacyIntegration2026!" }),
-  });
-  expect(renewedCodes.status).toBe(200);
-  const newCodes = (await renewedCodes.json()) as { status: boolean; backupCodes: string[] };
-  expect(newCodes.status).toBe(true);
-  expect(newCodes.backupCodes.length).toBeGreaterThan(0);
-  expect(newCodes.backupCodes).not.toContain(setup.backupCodes[0]);
+  expect(removedRoute.status).toBe(404);
   await app.request("/v1/auth/sign-out", {
     method: "POST",
     headers: { cookie: adminCookie, origin: "http://127.0.0.1:3000" },
   });
-  const backupSignIn = await app.request("/v1/auth/sign-in/email", {
+  const adminSignIn = await app.request("/v1/auth/sign-in/email", {
     method: "POST",
     headers: { "content-type": "application/json", origin: "http://127.0.0.1:3000" },
     body: JSON.stringify({ email: adminEmail, password: "PrivacyIntegration2026!" }),
   });
-  expect(await backupSignIn.clone().json()).toMatchObject({ twoFactorRedirect: true });
-  const backupChallengeCookie = backupSignIn.headers
-    .getSetCookie()
-    .map((value) => value.split(";")[0])
-    .join("; ");
-  const oldBackupCode = await app.request("/v1/auth/two-factor/verify-backup-code", {
-    method: "POST",
-    headers: {
-      cookie: backupChallengeCookie,
-      origin: "http://127.0.0.1:3000",
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({ code: setup.backupCodes[0], trustDevice: false }),
-  });
-  expect(oldBackupCode.status).toBe(401);
-  const backupVerified = await app.request("/v1/auth/two-factor/verify-backup-code", {
-    method: "POST",
-    headers: {
-      cookie: backupChallengeCookie,
-      origin: "http://127.0.0.1:3000",
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({ code: newCodes.backupCodes[0], trustDevice: false }),
-  });
-  expect(backupVerified.status).toBe(200);
-  adminCookie = backupVerified.headers.get("set-cookie")?.split(";")[0] ?? "";
-  expect(adminCookie).toBeTruthy();
+  expect(adminSignIn.status).toBe(200);
+  adminCookie = adminSignIn.headers.get("set-cookie")?.split(";")[0] ?? "";
   expect((await app.request("/v1/admin/audit", { headers: { cookie: adminCookie } })).status).toBe(
     200,
   );
@@ -1284,49 +1187,7 @@ test("only an administrator reaches the panel and old document actions keep thei
     body: JSON.stringify({ email: adminEmail, password: "PrivacyIntegration2026!" }),
   });
   expect(signIn.status).toBe(200);
-  expect(await signIn.clone().json()).toMatchObject({ twoFactorRedirect: true });
-  const challengeCookie = signIn.headers
-    .getSetCookie()
-    .map((value) => value.split(";")[0])
-    .join("; ");
-  expect(challengeCookie).toBeTruthy();
-  expect(
-    (await app.request("/v1/admin/audit", { headers: { cookie: challengeCookie } })).status,
-  ).toBe(401);
-  const reusedBackupCode = await app.request("/v1/auth/two-factor/verify-backup-code", {
-    method: "POST",
-    headers: {
-      cookie: challengeCookie,
-      origin: "http://127.0.0.1:3000",
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({ code: newCodes.backupCodes[0], trustDevice: false }),
-  });
-  expect(reusedBackupCode.status).toBe(401);
-  const wrongCode = await app.request("/v1/auth/two-factor/verify-totp", {
-    method: "POST",
-    headers: {
-      cookie: challengeCookie,
-      origin: "http://127.0.0.1:3000",
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({ code: "000000", trustDevice: false }),
-  });
-  expect(wrongCode.status).toBe(401);
-  const challengeVerified = await app.request("/v1/auth/two-factor/verify-totp", {
-    method: "POST",
-    headers: {
-      cookie: challengeCookie,
-      origin: "http://127.0.0.1:3000",
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({ code: totpFromUri(setup.totpURI), trustDevice: false }),
-  });
-  expect(challengeVerified.status).toBe(200);
-  const freshCookie = challengeVerified.headers
-    .getSetCookie()
-    .map((value) => value.split(";")[0])
-    .join("; ");
+  const freshCookie = signIn.headers.get("set-cookie")?.split(";")[0] ?? "";
   expect((await app.request("/v1/admin/audit", { headers: { cookie: freshCookie } })).status).toBe(
     200,
   );
@@ -1349,51 +1210,6 @@ test("only an administrator reaches the panel and old document actions keep thei
   expect((await app.request("/v1/admin/audit", { headers: { cookie: freshCookie } })).status).toBe(
     200,
   );
-  const disabled = await app.request("/v1/auth/two-factor/disable", {
-    method: "POST",
-    headers: {
-      cookie: freshCookie,
-      origin: "http://127.0.0.1:3000",
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({ password: "PrivacyIntegration2026!" }),
-  });
-  expect(disabled.status).toBe(200);
-  const disabledCookie = disabled.headers.get("set-cookie")?.split(";")[0] ?? "";
-  expect(disabledCookie).toBeTruthy();
-  expect((await app.request("/v1/admin/audit", { headers: { cookie: freshCookie } })).status).toBe(
-    401,
-  );
-  const withoutMfa = await app.request("/v1/admin/audit", {
-    headers: { cookie: disabledCookie },
-  });
-  expect(withoutMfa.status).toBe(403);
-  expect(await withoutMfa.json()).toMatchObject({ code: "MFA_REQUIRED" });
-  const reenrollment = await app.request("/v1/auth/two-factor/enable", {
-    method: "POST",
-    headers: {
-      cookie: disabledCookie,
-      origin: "http://127.0.0.1:3000",
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({ password: "PrivacyIntegration2026!", method: "totp" }),
-  });
-  expect(reenrollment.status).toBe(200);
-  const reenrolledSetup = (await reenrollment.json()) as { totpURI: string };
-  const reenrolled = await app.request("/v1/auth/two-factor/verify-totp", {
-    method: "POST",
-    headers: {
-      cookie: disabledCookie,
-      origin: "http://127.0.0.1:3000",
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({ code: totpFromUri(reenrolledSetup.totpURI), trustDevice: false }),
-  });
-  expect(reenrolled.status).toBe(200);
-  const reenrolledCookie = reenrolled.headers.get("set-cookie")?.split(";")[0] ?? "";
-  expect(
-    (await app.request("/v1/admin/audit", { headers: { cookie: reenrolledCookie } })).status,
-  ).toBe(200);
 });
 
 test("deletion request, cancellation and due purge isolate users and revoke sessions", async () => {

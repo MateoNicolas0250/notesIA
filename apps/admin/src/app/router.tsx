@@ -13,7 +13,6 @@ import { AuditPage } from "@/features/audit/audit-page";
 import { EmailVerifiedPage } from "@/features/auth/email-verified-page";
 import { LoginPage } from "@/features/auth/login-page";
 import { ResetPasswordPage } from "@/features/auth/reset-password-page";
-import { TwoFactorChallengePage } from "@/features/auth/two-factor-challenge-page";
 import { PrivacyPage } from "@/features/privacy/privacy-page";
 import { ReportsPage } from "@/features/reports/reports-page";
 import { RolesPage } from "@/features/roles/roles-page";
@@ -33,11 +32,6 @@ const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/login",
   component: LoginPage,
-});
-const twoFactorRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/two-factor",
-  component: TwoFactorChallengePage,
 });
 const resetPasswordRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -97,7 +91,6 @@ const auditRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   loginRoute,
-  twoFactorRoute,
   resetPasswordRoute,
   emailVerifiedRoute,
   adminRoute.addChildren([

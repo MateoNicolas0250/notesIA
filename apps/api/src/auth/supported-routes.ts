@@ -9,9 +9,4 @@ export const supportedAuthRoutes = [
   { method: "GET", path: "/v1/auth/verify-email" },
   { method: "POST", path: "/v1/auth/request-password-reset" },
   { method: "POST", path: "/v1/auth/reset-password" },
-  { method: "POST", path: "/v1/auth/two-factor/enable" },
-  { method: "POST", path: "/v1/auth/two-factor/disable" },
-  { method: "POST", path: "/v1/auth/two-factor/verify-totp" },
-  { method: "POST", path: "/v1/auth/two-factor/verify-backup-code" },
-  { method: "POST", path: "/v1/auth/two-factor/generate-backup-codes" },
 ] as const;

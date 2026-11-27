@@ -55,7 +55,7 @@ const app = createApp(
     // La autorización del panel se prueba aparte; la creación usa el repositorio real.
     admin: {
       staffRole: async () => "admin" as const,
-      hasFreshMfaSession: async () => true,
+      hasFreshStaffSession: async () => true,
     } as unknown as AdminRepository,
     reports: createReportRepository(pool),
     announcements: createAnnouncementRepository(pool),

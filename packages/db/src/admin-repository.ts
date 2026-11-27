@@ -103,7 +103,6 @@ export function createAdminRepository(
         email: string;
         name: string;
         emailVerified: boolean;
-        twoFactorEnabled: boolean;
         role: "admin" | "support" | null;
         suspendedAt: Date | null;
         version: number;
@@ -121,7 +120,6 @@ export function createAdminRepository(
       }>(
         `SELECT u.id, u.correo AS email, u.nombre AS name,
            u.correo_verificado AS "emailVerified",
-           u.segundo_factor_habilitado AS "twoFactorEnabled",
            u.rol AS role, u.suspendido_en AS "suspendedAt", u.estado_version AS version,
            u.creado_en AS "createdAt", u.actualizado_en AS "updatedAt",
            u.zona_horaria AS "timeZone", u.avatar,
@@ -297,14 +295,13 @@ export function createAdminRepository(
       );
       return result.rowCount === 1;
     },
-    async hasFreshMfaSession(userId: string, sessionCreatedAt: Date) {
+    /** Una sesión abierta antes de recibir el rol no sirve para el panel. */
+    async hasFreshStaffSession(userId: string, sessionCreatedAt: Date) {
       const result = await pool.query(
         `SELECT 1 FROM autenticacion.usuarios u
          WHERE u.id = $1 AND u.rol IN ('admin', 'support')
            AND u.suspendido_en IS NULL
-           AND u.segundo_factor_habilitado = true
-           AND u.segundo_factor_activado_en IS NOT NULL
-           AND $2::timestamptz > greatest(u.segundo_factor_activado_en, u.rol_asignado_en)
+           AND $2::timestamptz > u.rol_asignado_en
          LIMIT 1`,
         [userId, sessionCreatedAt],
       );

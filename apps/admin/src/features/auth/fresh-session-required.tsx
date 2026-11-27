@@ -19,7 +19,7 @@ export function FreshSessionRequired() {
     <div className="mx-auto flex w-full flex-col justify-center space-y-8 sm:w-[350px]">
       <AuthHeading
         title="Vuelve a confirmar el acceso"
-        description="El segundo factor cambió después de crear esta sesión. Inicia sesión otra vez"
+        description="Tu rol cambió después de abrir esta sesión. Inicia sesión otra vez"
       />
       <div className="flex flex-col gap-4">
         <Button className="w-full" onClick={() => signOut.mutate()} disabled={signOut.isPending}>

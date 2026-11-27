@@ -8,7 +8,6 @@ import {
 } from "@notesia/db";
 import { betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
-import { twoFactor } from "better-auth/plugins";
 import { PostgresDialect } from "kysely";
 import { Pool } from "pg";
 import { hashPassword, verifyPassword } from "./password";
@@ -252,27 +251,6 @@ export function createAuth(options: AuthOptions) {
       VERIFICATION_CALLBACK_URL,
       ...(returnUrl ? [returnUrl.origin] : []),
       ...(options.trustedOrigins ?? []),
-    ],
-    plugins: [
-      twoFactor({
-        issuer: "NotesIA",
-        twoFactorTable: "segundos_factores",
-        skipVerificationOnEnable: false,
-        trustDeviceMaxAge: 0,
-        schema: {
-          user: { fields: { twoFactorEnabled: "segundo_factor_habilitado" } },
-          twoFactor: {
-            fields: {
-              userId: "usuario_id",
-              secret: "secreto",
-              backupCodes: "codigos_respaldo",
-              verified: "verificado",
-              failedVerificationCount: "fallos_verificacion",
-              lockedUntil: "bloqueado_hasta",
-            },
-          },
-        },
-      }),
     ],
   });
 

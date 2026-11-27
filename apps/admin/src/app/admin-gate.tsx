@@ -4,7 +4,6 @@ import { AdminShell } from "@/app/admin-shell";
 import { PageError, PageLoading } from "@/components/async-state";
 import { AuthLayout } from "@/features/auth/auth-layout";
 import { FreshSessionRequired } from "@/features/auth/fresh-session-required";
-import { TwoFactorEnrollment } from "@/features/auth/two-factor-enrollment";
 import { ApiError } from "@/lib/api";
 import { meQuery, sessionQuery } from "@/lib/query";
 
@@ -31,10 +30,10 @@ export function AdminGate() {
         <PageLoading />
       </AdminShell>
     );
-  if (access.error instanceof ApiError && access.error.code === "MFA_REQUIRED")
+  if (access.error instanceof ApiError && access.error.code === "FRESH_SESSION_REQUIRED")
     return (
       <AuthLayout>
-        {session.data.user.twoFactorEnabled ? <FreshSessionRequired /> : <TwoFactorEnrollment />}
+        <FreshSessionRequired />
       </AuthLayout>
     );
   if (access.error instanceof ApiError && access.error.status === 403)

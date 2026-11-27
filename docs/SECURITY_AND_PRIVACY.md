@@ -8,7 +8,7 @@
 - El enlace vence en una hora, usa retorno móvil fijo y nunca inicia sesión automáticamente.
 - Recuperación con token de un solo uso, hash y expiración corta.
 - Sesiones revocables y rotación.
-- MFA para administradores antes de producción.
+- Contraseñas largas y únicas para administradores: el panel no tiene segundo factor.
 - No revelar si un correo existe.
 
 ## Autorización

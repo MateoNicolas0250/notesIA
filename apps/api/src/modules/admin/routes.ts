@@ -104,12 +104,14 @@ async function authorize(
   if (!role || !roles.includes(role))
     return { response: error(403, "FORBIDDEN", "No tienes permiso para esta operación.") };
   if (
-    !(await dependencies.admin.hasFreshMfaSession(
+    !(await dependencies.admin.hasFreshStaffSession(
       session.user.id,
       new Date(session.session.createdAt),
     ))
   )
-    return { response: error(403, "MFA_REQUIRED", "Inicia sesión con segundo factor.") };
+    return {
+      response: error(403, "FRESH_SESSION_REQUIRED", "Vuelve a iniciar sesión para continuar."),
+    };
   const rate = await dependencies.rateLimiter.check(session.user.id, method);
   if (!rate.allowed)
     return {
@@ -520,7 +522,6 @@ export function registerAdminRoutes(app: Hono, dependencies: Dependencies) {
         createdAt: row.createdAt.toISOString(),
         updatedAt: row.updatedAt.toISOString(),
         emailVerified: row.emailVerified,
-        twoFactorEnabled: row.twoFactorEnabled,
         // El perfil son columnas de la cuenta: toda cuenta lo tiene.
         profile: {
           displayName: row.name,

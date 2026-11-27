@@ -213,9 +213,6 @@ function UserDetailDialog({
                   </StatusBadge>
                 </DetailRow>
                 <DetailRow label="Correo verificado">{yesNo(data.emailVerified)}</DetailRow>
-                <DetailRow label="Verificación en dos pasos">
-                  {yesNo(data.twoFactorEnabled)}
-                </DetailRow>
                 <DetailRow label="Creada">{new Date(data.createdAt).toLocaleString()}</DetailRow>
                 <DetailRow label="Última actualización">
                   {new Date(data.updatedAt).toLocaleString()}

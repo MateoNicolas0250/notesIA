@@ -1282,7 +1282,6 @@ paths:
   /auth/sign-in/email:
     post:
       operationId: postAuthSignInEmail
-      description: Con TOTP activo devuelve twoFactorRedirect y una cookie de desafío; después se verifica el código.
       security: []
       requestBody:
         required: true
@@ -1296,7 +1295,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AuthSignInOutcome"
+                $ref: "#/components/schemas/AuthSignedIn"
         default:
           description: Error
           content:
@@ -1337,121 +1336,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AuthRegistered"
-        default:
-          description: Error
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-  /auth/two-factor/disable:
-    post:
-      operationId: postAuthTwoFactorDisable
-      description: Desactiva TOTP con contraseña y rota la sesión. Un administrador pierde acceso hasta volver a activarlo y verificarlo.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/AuthTotpDisableInput"
-      responses:
-        "200":
-          description: Respuesta correcta
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AuthTotpDisabled"
-        default:
-          description: Error
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-  /auth/two-factor/enable:
-    post:
-      operationId: postAuthTwoFactorEnable
-      description: Inicia TOTP; la URI y los códigos de respaldo se entregan una sola vez.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/AuthTotpEnrollmentInput"
-      responses:
-        "200":
-          description: Respuesta correcta
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AuthTotpSetup"
-        default:
-          description: Error
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-  /auth/two-factor/generate-backup-codes:
-    post:
-      operationId: postAuthTwoFactorGenerateBackupCodes
-      description: Reemplaza todos los códigos anteriores; los nuevos códigos se muestran una sola vez.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/AuthBackupRegenerationInput"
-      responses:
-        "200":
-          description: Respuesta correcta
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AuthBackupCodes"
-        default:
-          description: Error
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-  /auth/two-factor/verify-backup-code:
-    post:
-      operationId: postAuthTwoFactorVerifyBackupCode
-      description: Consume un código de respaldo una sola vez y completa el desafío TOTP.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/AuthBackupVerificationInput"
-      responses:
-        "200":
-          description: Respuesta correcta
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AuthSignedIn"
-        default:
-          description: Error
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-  /auth/two-factor/verify-totp:
-    post:
-      operationId: postAuthTwoFactorVerifyTotp
-      description: Confirma TOTP y rota la sesión.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/AuthTotpVerificationInput"
-      responses:
-        "200":
-          description: Respuesta correcta
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AuthTotpVerified"
         default:
           description: Error
           content:
@@ -4538,8 +4422,6 @@ components:
           pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$
         emailVerified:
           type: boolean
-        twoFactorEnabled:
-          type: boolean
         updatedAt:
           type: string
           format: date-time
@@ -4608,7 +4490,6 @@ components:
         - version
         - createdAt
         - emailVerified
-        - twoFactorEnabled
         - updatedAt
         - profile
         - counts
@@ -5732,39 +5613,6 @@ components:
             - reply
             - actions
           additionalProperties: false
-    AuthBackupCodes:
-      type: object
-      properties:
-        status:
-          type: boolean
-          const: true
-        backupCodes:
-          type: array
-          items:
-            type: string
-      required:
-        - status
-        - backupCodes
-      additionalProperties: false
-    AuthBackupRegenerationInput:
-      type: object
-      properties:
-        password:
-          type: string
-          writeOnly: true
-      required:
-        - password
-    AuthBackupVerificationInput:
-      type: object
-      properties:
-        code:
-          type: string
-          writeOnly: true
-        trustDevice:
-          type: boolean
-          const: false
-      required:
-        - code
     AuthCredentialsInput:
       type: object
       properties:
@@ -5921,99 +5769,6 @@ components:
           type: boolean
       required:
         - success
-      additionalProperties: {}
-    AuthSignInOutcome:
-      anyOf:
-        - type: object
-          properties:
-            token:
-              type: string
-            user:
-              type: object
-              properties:
-                id:
-                  type: string
-                  format: uuid
-                  pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
-              required:
-                - id
-              additionalProperties: {}
-          required:
-            - user
-          additionalProperties: {}
-        - type: object
-          properties:
-            twoFactorRedirect:
-              type: boolean
-              const: true
-          required:
-            - twoFactorRedirect
-          additionalProperties: {}
-    AuthTotpDisabled:
-      type: object
-      properties:
-        status:
-          type: boolean
-          const: true
-      required:
-        - status
-      additionalProperties: false
-    AuthTotpDisableInput:
-      type: object
-      properties:
-        password:
-          type: string
-          writeOnly: true
-      required:
-        - password
-    AuthTotpEnrollmentInput:
-      type: object
-      properties:
-        password:
-          type: string
-          writeOnly: true
-        method:
-          type: string
-          const: totp
-      required:
-        - password
-        - method
-    AuthTotpSetup:
-      type: object
-      properties:
-        method:
-          type: string
-          const: totp
-        totpURI:
-          type: string
-        backupCodes:
-          type: array
-          items:
-            type: string
-      required:
-        - method
-        - totpURI
-        - backupCodes
-      additionalProperties: false
-    AuthTotpVerificationInput:
-      type: object
-      properties:
-        code:
-          type: string
-          writeOnly: true
-        trustDevice:
-          type: boolean
-          const: false
-      required:
-        - code
-        - trustDevice
-    AuthTotpVerified:
-      type: object
-      properties:
-        status:
-          type: boolean
-      required:
-        - status
       additionalProperties: {}
     AuthVerificationDone:
       type: object

@@ -27,10 +27,10 @@ export function LoginPage() {
   });
   const login = useMutation({
     mutationFn: ({ email, password }: LoginValues) => authApi.signIn(email, password),
-    onSuccess: async (result) => {
+    onSuccess: async () => {
       form.reset({ email: form.getValues("email"), password: "" });
       await queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey });
-      await navigate({ to: result.twoFactorRedirect ? "/two-factor" : "/" });
+      await navigate({ to: "/" });
     },
   });
 

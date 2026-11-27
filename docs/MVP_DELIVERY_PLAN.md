@@ -2,8 +2,8 @@
 
 Fecha de revisión: 2026-09-25. El alcance de este cierre es funcional. El trabajo
 visual y la identidad final de la interfaz quedan para una etapa posterior.
-Las tablas y flujos de este documento describen el sistema vigente (21 tablas, migración
-`0081`); la «Evidencia del cierre local» conserva las cifras de aquella fecha.
+Las tablas y flujos de este documento describen el sistema vigente (20 tablas, migración
+`0082`); la «Evidencia del cierre local» conserva las cifras de aquella fecha.
 
 ## Estado por etapa
 
@@ -17,7 +17,7 @@ Las tablas y flujos de este documento describen el sistema vigente (21 tablas, m
 | 5. Ejecución | Completa | Estado, progreso y avance semanal. |
 | 6. Conectividad y avisos | Completa | Caché SQLite cifrada, outbox local acotado, conflictos visibles, avisos internos, push Android y preferencias. |
 | 7. IA | Completa en código | Asistente y configuración inicial, entrada por texto o dictado, confirmación, tres proveedores y respuesta manual segura. |
-| 8. Administración | Completa | Panel web para TOTP, salud, cuentas, roles, textos legales de solo lectura, proveedores/modelos/rutas de IA, uso, avisos, reportes y auditoría. |
+| 8. Administración | Completa | Panel web para salud, cuentas, roles, textos legales de solo lectura, proveedores/modelos/rutas de IA, uso, avisos, reportes y auditoría. |
 | 9. Hardening | Completa en código local | Trazas, alertas firmadas, apagado limpio, backup/restauración, rendimiento, escaneo de secretos, builds y gates de CI. |
 
 ## Flujos disponibles en el móvil
@@ -36,8 +36,7 @@ Las tablas y flujos de este documento describen el sistema vigente (21 tablas, m
 
 ## Flujos disponibles en administración
 
-- Inicio de sesión con cookie HttpOnly y segundo factor obligatorio.
-- Enrolamiento TOTP y códigos de respaldo.
+- Inicio de sesión con correo, contraseña y cookie HttpOnly.
 - Salud operativa, colas, worker, alertas y consumo de IA.
 - Consulta, suspensión y reactivación de cuentas.
 - Gestión versionada de roles y textos legales en solo lectura.
@@ -51,10 +50,9 @@ Estos puntos requieren decisiones o credenciales del entorno y no se resuelven
 inventando valores en el repositorio:
 
 1. Aprobar la política de eliminación/retención.
-2. Enrolar TOTP para la cuenta administradora del entorno objetivo.
-3. Registrar modelos y credenciales reales para habilitar IA.
-4. Configurar el receptor de alertas, el colector de trazas y el límite de costo IA.
-5. Crear la clave de firma Android, los perfiles/certificados iOS y las URLs HTTPS
+2. Registrar modelos y credenciales reales para habilitar IA.
+3. Configurar el receptor de alertas, el colector de trazas y el límite de costo IA.
+4. Crear la clave de firma Android, los perfiles/certificados iOS y las URLs HTTPS
    del despliegue.
 6. Configurar en Dokploy la API, el worker, el panel y PostgreSQL, y repetir allí
    las pruebas de entrega, backup y restauración.

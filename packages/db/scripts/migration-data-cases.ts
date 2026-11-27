@@ -1220,4 +1220,13 @@ export const migrationDataCases: MigrationDataCase[] = [
     // Solo eran respuestas de corta duración: no se copian.
     removes: ["dominio.claves_idempotencia"],
   },
+  {
+    name: "T18: se retira el segundo factor del administrador",
+    // Solo eran el secreto y los códigos de acceso: no se copian a ningún sitio.
+    removes: [
+      "autenticacion.segundos_factores",
+      "autenticacion.usuarios.segundo_factor_habilitado",
+      "autenticacion.usuarios.segundo_factor_activado_en",
+    ],
+  },
 ];

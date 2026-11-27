@@ -2934,12 +2934,11 @@ test(
 const LEGAL_IN_CODE = "0080_textos_legales_en_codigo.sql";
 const LEGAL_TABLES = ["dominio.documentos_privacidad", "dominio.consentimientos"];
 
-/** Las 21 tablas con las que queda el sistema. */
+/** Las 20 tablas con las que queda el sistema. */
 const FINAL_TABLES = [
   "autenticacion.almacen_seguro",
   "autenticacion.correos_autenticacion",
   "autenticacion.cuentas",
-  "autenticacion.segundos_factores",
   "autenticacion.usuarios",
   "dominio.actividades",
   "dominio.anuncios",
@@ -3298,6 +3297,39 @@ test(
       expect((await readAppliedMigrations(db)).has(DROP_IDEMPOTENCY)).toBe(false);
       await migrate(db, DROP_IDEMPOTENCY);
       expect((await columnsByTable(db)).size).toBe(21);
+    }),
+  TIMEOUT_MS,
+);
+
+const DROP_SECOND_FACTOR = "0082_quitar_segundo_factor.sql";
+
+test(
+  "0082 retira el segundo factor y su reversión recupera tabla, columnas y disparador",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_IDEMPOTENCY);
+      const columns = async () =>
+        [...((await columnsByTable(db)).get("autenticacion.usuarios") ?? [])].sort();
+      const state = async () => ({
+        factors: await tableStructure(db, "autenticacion.segundos_factores"),
+        users: await columns(),
+        routines: await databaseRoutines(db),
+      });
+      const original = await state();
+      await migrate(db, DROP_SECOND_FACTOR);
+      expect((await columnsByTable(db)).has("autenticacion.segundos_factores")).toBe(false);
+      expect((await columnsByTable(db)).size).toBe(20);
+      expect(await columns()).toEqual(
+        original.users.filter((column) => !column.startsWith("segundo_factor_")),
+      );
+      expect(
+        (await databaseRoutines(db)).filter((name) => name.includes("segundo_factor")),
+      ).toEqual([]);
+      await db.query(rollbackSql(DROP_SECOND_FACTOR));
+      expect(await state()).toEqual(original);
+      expect((await readAppliedMigrations(db)).has(DROP_SECOND_FACTOR)).toBe(false);
+      await migrate(db, DROP_SECOND_FACTOR);
+      expect((await columnsByTable(db)).size).toBe(20);
     }),
   TIMEOUT_MS,
 );

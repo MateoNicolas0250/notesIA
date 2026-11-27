@@ -14,9 +14,14 @@ const health = {
   alerts: [],
 };
 
-test("an administrator can sign in, enroll TOTP and reach system health", async ({ page }) => {
+const me = {
+  userId: "11111111-1111-4111-8111-111111111111",
+  email: "admin@example.test",
+  role: "admin",
+};
+
+test("an administrator signs in with a password and reaches system health", async ({ page }) => {
   let signedIn = false;
-  let mfaEnabled = false;
   await page.route("**/v1/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -34,7 +39,6 @@ test("an administrator can sign in, enroll TOTP and reach system health", async 
                 email: "admin@example.test",
                 name: "Admin",
                 emailVerified: true,
-                twoFactorEnabled: mfaEnabled,
               },
             }
           : null,
@@ -43,36 +47,11 @@ test("an administrator can sign in, enroll TOTP and reach system health", async 
     }
     if (path === "/v1/auth/sign-in/email") {
       signedIn = true;
-      await route.fulfill({ json: { twoFactorRedirect: false } });
+      await route.fulfill({ json: {} });
       return;
     }
-    if (path === "/v1/admin/system-health" && !mfaEnabled) {
-      await route.fulfill({
-        status: 403,
-        contentType: "application/problem+json",
-        json: {
-          type: "https://notesia.local/problems/mfa-required",
-          title: "Inicia sesión con segundo factor.",
-          status: 403,
-          code: "MFA_REQUIRED",
-          requestId: "request-mfa",
-        },
-      });
-      return;
-    }
-    if (path === "/v1/auth/two-factor/enable") {
-      await route.fulfill({
-        json: {
-          method: "totp",
-          totpURI: "otpauth://totp/NotesIA:admin?secret=ABCDEFGHIJKLMNOP&issuer=NotesIA",
-          backupCodes: ["backup-one", "backup-two"],
-        },
-      });
-      return;
-    }
-    if (path === "/v1/auth/two-factor/verify-totp") {
-      mfaEnabled = true;
-      await route.fulfill({ json: { status: true } });
+    if (path === "/v1/admin/me") {
+      await route.fulfill({ json: me });
       return;
     }
     if (path === "/v1/admin/system-health") {
@@ -86,14 +65,6 @@ test("an administrator can sign in, enroll TOTP and reach system health", async 
   await page.getByLabel("Correo").fill("admin@example.test");
   await page.getByLabel("Contraseña").fill("ExamplePassword2026!");
   await page.getByRole("button", { name: "Entrar" }).click();
-
-  await expect(page.getByText("Protege la cuenta administradora")).toBeVisible();
-  await page.getByLabel("Contraseña actual").fill("ExamplePassword2026!");
-  await page.getByRole("button", { name: "Configurar autenticador" }).click();
-  await expect(page.getByText("backup-one")).toBeVisible();
-  await page.getByRole("checkbox").check();
-  await page.getByLabel("Primer código de la app").fill("123456");
-  await page.getByRole("button", { name: "Activar segundo factor" }).click();
 
   await expect(page.getByRole("heading", { name: "Salud del sistema" })).toBeVisible();
   expect(await page.evaluate(() => localStorage.length)).toBe(0);
@@ -118,10 +89,13 @@ test("an authenticated administrator can open every functional section", async (
             email: "admin@example.test",
             name: "Admin",
             emailVerified: true,
-            twoFactorEnabled: true,
           },
         },
       });
+      return;
+    }
+    if (path === "/v1/admin/me") {
+      await route.fulfill({ json: me });
       return;
     }
     if (path === "/v1/admin/system-health") {
@@ -171,7 +145,7 @@ test("an authenticated administrator can open every functional section", async (
           {
             id: "44444444-4444-4444-8444-444444444444",
             provider: "openai",
-            enabled: false,
+            enabled: true,
             keyConfigured: true,
             updatedAt: "2026-09-24T05:00:00.000Z",
           },
@@ -232,6 +206,8 @@ test("an authenticated administrator can open every functional section", async (
               actorId: userId,
               action: "account.suspended",
               targetId,
+              actorEmail: "admin@example.test",
+              target: { kind: "user", email: "student@example.test" },
               recordedAt: "2026-09-25T05:00:00.000Z",
             },
           ],
@@ -260,15 +236,13 @@ test("an authenticated administrator can open every functional section", async (
 
   await page.getByRole("link", { name: "IA" }).click();
   await expect(page.getByRole("heading", { name: "Configuración de IA" })).toBeVisible();
-  await expect(
-    page.getByText("Conexión configurada; la API key guardada nunca se muestra"),
-  ).toBeVisible();
-  await page.getByRole("tab", { name: "Asistente" }).click();
+  await expect(page.getByText("Activo · la API key guardada nunca se muestra")).toBeVisible();
+  await page.getByRole("tab", { name: "Usos de la IA" }).click();
   await expect(page.getByText("Asistente de IA")).toBeVisible();
-  await page.getByRole("tab", { name: "Uso" }).click();
-  await expect(page.getByRole("cell", { name: "success" })).toBeVisible();
+  await page.getByRole("tab", { name: "Uso", exact: true }).click();
+  await expect(page.getByRole("cell", { name: "Correcta" })).toBeVisible();
 
   await page.getByRole("link", { name: "Auditoría" }).click();
   await expect(page.getByRole("heading", { name: "Auditoría administrativa" })).toBeVisible();
-  await expect(page.getByText("account.suspended")).toBeVisible();
+  await expect(page.getByText("Cuenta suspendida")).toBeVisible();
 });

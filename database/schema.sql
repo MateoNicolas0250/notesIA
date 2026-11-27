@@ -1,4 +1,4 @@
--- Esquema de referencia: instantánea de una base PostgreSQL migrada hasta 0081 (21 tablas),
+-- Esquema de referencia: instantánea de una base PostgreSQL migrada hasta 0082 (20 tablas),
 -- generada con pg_dump --schema-only --no-owner y sin sus comentarios ni ajustes de sesión.
 -- No sirve para instalar el sistema: la única fuente son las migraciones de
 -- packages/db/migrations, que además crean el rol notesia_app y registran cada versión aplicada.
@@ -16,19 +16,6 @@ CREATE FUNCTION autenticacion.avanzar_revision_por_zona_horaria() RETURNS trigge
     AS $$
 begin
   new.revision_planificacion := old.revision_planificacion + 1;
-  return new;
-end;
-$$;
-
-CREATE FUNCTION autenticacion.registrar_activacion_segundo_factor() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-begin
-  if new.segundo_factor_habilitado and not old.segundo_factor_habilitado then
-    new.segundo_factor_activado_en := clock_timestamp();
-  elsif not new.segundo_factor_habilitado then
-    new.segundo_factor_activado_en := null;
-  end if;
   return new;
 end;
 $$;
@@ -197,17 +184,6 @@ CREATE TABLE autenticacion.cuentas (
     actualizado_en timestamp with time zone NOT NULL
 );
 
-CREATE TABLE autenticacion.segundos_factores (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    usuario_id uuid NOT NULL,
-    secreto text NOT NULL,
-    codigos_respaldo text NOT NULL,
-    verificado boolean DEFAULT true NOT NULL,
-    fallos_verificacion integer DEFAULT 0 NOT NULL,
-    bloqueado_hasta timestamp with time zone,
-    CONSTRAINT segundos_factores_fallos_verificacion_check CHECK ((fallos_verificacion >= 0))
-);
-
 CREATE TABLE autenticacion.usuarios (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     nombre text NOT NULL,
@@ -216,8 +192,6 @@ CREATE TABLE autenticacion.usuarios (
     imagen text,
     creado_en timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     actualizado_en timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    segundo_factor_habilitado boolean DEFAULT false NOT NULL,
-    segundo_factor_activado_en timestamp with time zone,
     suspendido_en timestamp with time zone,
     estado_version integer DEFAULT 1 NOT NULL,
     avatar text DEFAULT 'avatar-coffee-cup'::text NOT NULL,
@@ -627,12 +601,6 @@ ALTER TABLE ONLY autenticacion.cuentas
 ALTER TABLE ONLY autenticacion.cuentas
     ADD CONSTRAINT cuentas_proveedor_cuenta_uq UNIQUE (proveedor_id, cuenta_id);
 
-ALTER TABLE ONLY autenticacion.segundos_factores
-    ADD CONSTRAINT segundos_factores_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY autenticacion.segundos_factores
-    ADD CONSTRAINT segundos_factores_usuario_id_key UNIQUE (usuario_id);
-
 ALTER TABLE ONLY autenticacion.usuarios
     ADD CONSTRAINT usuarios_correo_key UNIQUE (correo);
 
@@ -810,8 +778,6 @@ CREATE TRIGGER usuarios_preferencias_creadas AFTER INSERT ON autenticacion.usuar
 
 CREATE TRIGGER usuarios_revision_planificacion BEFORE UPDATE ON autenticacion.usuarios FOR EACH ROW WHEN ((old.zona_horaria IS DISTINCT FROM new.zona_horaria)) EXECUTE FUNCTION autenticacion.avanzar_revision_por_zona_horaria();
 
-CREATE TRIGGER usuarios_segundo_factor_activado BEFORE UPDATE OF segundo_factor_habilitado ON autenticacion.usuarios FOR EACH ROW EXECUTE FUNCTION autenticacion.registrar_activacion_segundo_factor();
-
 CREATE TRIGGER actividades_revision_planificacion AFTER INSERT OR UPDATE ON dominio.actividades FOR EACH ROW EXECUTE FUNCTION dominio.avanzar_revision_planificacion();
 
 CREATE TRIGGER eventos_revision_planificacion AFTER INSERT OR UPDATE ON dominio.eventos_calendario FOR EACH ROW EXECUTE FUNCTION dominio.avanzar_revision_planificacion();
@@ -833,9 +799,6 @@ ALTER TABLE ONLY autenticacion.correos_autenticacion
 
 ALTER TABLE ONLY autenticacion.cuentas
     ADD CONSTRAINT cuentas_usuario_fk FOREIGN KEY (usuario_id) REFERENCES autenticacion.usuarios(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY autenticacion.segundos_factores
-    ADD CONSTRAINT segundos_factores_usuario_id_fkey FOREIGN KEY (usuario_id) REFERENCES autenticacion.usuarios(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY dominio.actividades
     ADD CONSTRAINT actividades_usuario_fk FOREIGN KEY (usuario_id) REFERENCES autenticacion.usuarios(id) ON DELETE CASCADE;
@@ -942,8 +905,6 @@ GRANT UPDATE(traza_id) ON TABLE autenticacion.correos_autenticacion TO notesia_a
 GRANT UPDATE(span_origen_id) ON TABLE autenticacion.correos_autenticacion TO notesia_app;
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE autenticacion.cuentas TO notesia_app;
-
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE autenticacion.segundos_factores TO notesia_app;
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE autenticacion.usuarios TO notesia_app;
 

@@ -79,12 +79,6 @@ const customSchemas: Record<string, z.ZodType> = {
   authSignedIn: z
     .object({ token: z.string().optional(), user: z.object({ id: z.uuid() }).passthrough() })
     .passthrough(),
-  authSignInOutcome: z.union([
-    z
-      .object({ token: z.string().optional(), user: z.object({ id: z.uuid() }).passthrough() })
-      .passthrough(),
-    z.object({ twoFactorRedirect: z.literal(true) }).passthrough(),
-  ]),
   authSignedOut: z.object({ success: z.boolean() }).passthrough(),
   authRecoveryRequest: z.object({ email: z.email() }),
   authRecoveryRequested: z.object({ status: z.boolean(), message: z.string() }),
@@ -93,25 +87,6 @@ const customSchemas: Record<string, z.ZodType> = {
   authVerificationDone: z.object({ status: z.literal(true), user: z.null() }),
   authResetRequest: z.object({ token: z.string(), newPassword: z.string().min(12) }),
   authResetDone: z.object({ status: z.boolean() }),
-  authTotpEnrollment: z.object({ password: z.string(), method: z.literal("totp") }),
-  authTotpSetup: z.object({
-    method: z.literal("totp"),
-    totpURI: z.string(),
-    backupCodes: z.array(z.string()),
-  }),
-  authTotpVerification: z.object({
-    code: z.string().meta({ writeOnly: true }),
-    trustDevice: z.literal(false),
-  }),
-  authTotpVerified: z.object({ status: z.boolean() }).passthrough(),
-  authTotpDisable: z.object({ password: z.string() }),
-  authTotpDisabled: z.object({ status: z.literal(true) }),
-  authBackupVerification: z.object({
-    code: z.string().meta({ writeOnly: true }),
-    trustDevice: z.literal(false).optional(),
-  }),
-  authBackupRegeneration: z.object({ password: z.string() }),
-  authBackupCodes: z.object({ status: z.literal(true), backupCodes: z.array(z.string()) }),
 };
 
 const entries: Definition[] = [];
@@ -315,10 +290,8 @@ const delegatedEntries: Definition[] = [
   {
     method: "POST",
     path: "/v1/auth/sign-in/email",
-    response: "authSignInOutcome",
+    response: "authSignedIn",
     request: "authCredentials",
-    description:
-      "Con TOTP activo devuelve twoFactorRedirect y una cookie de desafío; después se verifica el código.",
   },
   { method: "POST", path: "/v1/auth/sign-out", response: "authSignedOut" },
   {
@@ -351,43 +324,6 @@ const delegatedEntries: Definition[] = [
     path: "/v1/auth/reset-password",
     response: "authResetDone",
     request: "authResetRequest",
-  },
-  {
-    method: "POST",
-    path: "/v1/auth/two-factor/enable",
-    response: "authTotpSetup",
-    request: "authTotpEnrollment",
-    description: "Inicia TOTP; la URI y los códigos de respaldo se entregan una sola vez.",
-  },
-  {
-    method: "POST",
-    path: "/v1/auth/two-factor/disable",
-    response: "authTotpDisabled",
-    request: "authTotpDisable",
-    description:
-      "Desactiva TOTP con contraseña y rota la sesión. Un administrador pierde acceso hasta volver a activarlo y verificarlo.",
-  },
-  {
-    method: "POST",
-    path: "/v1/auth/two-factor/verify-totp",
-    response: "authTotpVerified",
-    request: "authTotpVerification",
-    description: "Confirma TOTP y rota la sesión.",
-  },
-  {
-    method: "POST",
-    path: "/v1/auth/two-factor/verify-backup-code",
-    response: "authSignedIn",
-    request: "authBackupVerification",
-    description: "Consume un código de respaldo una sola vez y completa el desafío TOTP.",
-  },
-  {
-    method: "POST",
-    path: "/v1/auth/two-factor/generate-backup-codes",
-    response: "authBackupCodes",
-    request: "authBackupRegeneration",
-    description:
-      "Reemplaza todos los códigos anteriores; los nuevos códigos se muestran una sola vez.",
   },
 ];
 

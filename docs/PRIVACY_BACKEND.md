@@ -66,10 +66,10 @@ identificadores que ya no valen.
 
 ## Cuenta y cierre pendiente
 
-Las rutas administrativas verifican el rol en servidor y exigen TOTP activo y una sesión
-posterior a la activación y a la concesión del rol. Solo un
+Las rutas administrativas verifican el rol en servidor y exigen una sesión posterior a
+la concesión del rol. Solo un
 administrador de PostgreSQL puede asignar el primer rol `admin`; después, un
-administrador con MFA y contraseña verificada puede asignar o quitar roles. La API
+administrador con sesión válida y contraseña verificada puede asignar o quitar roles. La API
 impide quitar el propio rol o el último administrador. Limita a cada administrador
 a 120 lecturas y 30 mutaciones por minuto; después responde `429` con
 `Retry-After`. El registro crea
@@ -89,7 +89,7 @@ de cada cuenta; ver `docs/LOCAL_DEVELOPMENT.md`. No hay rollback automático de 
 - `GET /v1/admin/audit` lista las operaciones por cursor. Las antiguas sobre documentos siguen
   mostrando su tipo y versión.
 - `GET /v1/admin/users` lista cuentas y estado por cursor. Solo un administrador
-  con TOTP y sesión nueva puede verla.
+  con sesión posterior a su rol puede verla.
 - `PUT /v1/admin/users/:userId/suspension` exige `suspended`, `version`,
   `confirmation` (`SUSPENDER` o `REACTIVAR`), contraseña actual y origen del panel.
   La suspensión revoca sesiones cifradas y bloquea nuevos inicios; la reactivación
@@ -100,5 +100,4 @@ de cada cuenta; ver `docs/LOCAL_DEVELOPMENT.md`. No hay rollback automático de 
 para `GET/PUT/DELETE /v1/admin/roles`; su rollback se niega tras cambios de rol.
 `0031_suspension_cuentas.sql` añade estado versionado e índice de paginación; el
 rollback se niega si ya hay cambios de suspensión o eventos de auditoría.
-El primer administrador debe ser provisionado por el operador de PostgreSQL. El
-panel cliente debe incorporar alta y desafío TOTP antes de su uso operativo.
+El primer administrador debe ser provisionado por el operador de PostgreSQL.

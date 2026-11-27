@@ -1,6 +1,6 @@
 # Esquema de base de datos
 
-La instantánea de referencia del esquema vigente (21 tablas) está en `database/schema.sql`;
+La instantánea de referencia del esquema vigente (20 tablas) está en `database/schema.sql`;
 las migraciones de `packages/db/migrations` son la fuente de verdad.
 
 ## Principios
@@ -26,15 +26,15 @@ las migraciones de `packages/db/migrations` son la fuente de verdad.
 | `usuarios` | Cuenta y estado, perfil, rol del panel, solicitud de eliminación, estado de la planificación y última decisión sobre cada texto legal. |
 | `cuentas` | Credenciales de Better Auth (hash de la contraseña). |
 | `almacen_seguro` | Sesiones y verificaciones de Better Auth, cifradas y revocables. |
-| `segundos_factores` | Segundo factor del personal del panel. |
 | `correos_autenticacion` | Cola de correos cifrados de verificación y recuperación. |
 | `preferencias_usuario` | Límites de estudio, notificaciones, horas silenciosas y preferencias de avisos. |
 
-La migración 0077 retiró `roles_usuario` y `solicitudes_eliminacion`, que pasan a columnas de `autenticacion.usuarios`. Rol: `rol` (`admin`, `support` o NULL), `rol_version` (0 sin rol), `rol_asignado_en` (una sesión de administración anterior a esta fecha exige entrar de nuevo con segundo factor) y `rol_actualizado_en`. Eliminación: `eliminacion_estado` (`pending`, `blocked` o NULL), `eliminacion_motivo_bloqueo`, `eliminacion_politica_hash`, `eliminacion_solicitada_en` y `eliminacion_ejecutar_en`, todas vacías o la solicitud completa (CHECK), con índice parcial de pendientes. Better Auth no las declara en `additionalFields`, así que el registro y la actualización de usuario no pueden escribirlas ni devolverlas; la API tampoco expone la huella de la política. Quitar un rol lo deja en NULL y versión 0. La reversión recupera las dos tablas con sus valores actuales.
+La migración 0077 retiró `roles_usuario` y `solicitudes_eliminacion`, que pasan a columnas de `autenticacion.usuarios`. Rol: `rol` (`admin`, `support` o NULL), `rol_version` (0 sin rol), `rol_asignado_en` (una sesión de administración anterior a esta fecha exige entrar de nuevo) y `rol_actualizado_en`. Eliminación: `eliminacion_estado` (`pending`, `blocked` o NULL), `eliminacion_motivo_bloqueo`, `eliminacion_politica_hash`, `eliminacion_solicitada_en` y `eliminacion_ejecutar_en`, todas vacías o la solicitud completa (CHECK), con índice parcial de pendientes. Better Auth no las declara en `additionalFields`, así que el registro y la actualización de usuario no pueden escribirlas ni devolverlas; la API tampoco expone la huella de la política. Quitar un rol lo deja en NULL y versión 0. La reversión recupera las dos tablas con sus valores actuales.
 
 La migración 0078 retiró `perfiles_usuario`, `revisiones_planificacion` y `planificacion_automatica`, que pasan a columnas de `autenticacion.usuarios`, y unió `preferencias_avisos` en `preferencias_usuario` (quedan 25 tablas). Perfil: `nombre`, `avatar` (obligatorio, con valor predeterminado), `idioma`, `zona_horaria`, `configuracion_inicial_en`, `perfil_version`, `perfil_creado_en` y `perfil_actualizado_en`. Planificación: `revision_planificacion` y `plan_automatico_revision`, `plan_automatico_fecha` y `plan_automatico_intentado_en`, las tres vacías (sin intentos) o completas. Preferencias de avisos: `anticipacion_plazo_minutos`, `anticipacion_bloque_minutos`, `enfriamiento_riesgo_minutos`, `avisos_version` y `avisos_actualizado_en`. Perfil, preferencias y avisos conservan versiones y fechas separadas. La revisión la avanzan los triggers de actividades, horas ocupadas, horario de estudio y límites de las preferencias, y un trigger `BEFORE UPDATE` de la cuenta al cambiar la zona horaria (el resto del perfil ya no la avanza); no cambia `actualizado_en`. Esa fila de la cuenta es el bloqueo del plan y del riesgo, con `FOR NO KEY UPDATE` para no detener a quien solo la referencia; por eso el borrado de cuentas toma `FOR UPDATE SKIP LOCKED` y el programador de avisos no la bloquea. La aplicación ya no puede borrar preferencias. La reversión recupera las cuatro tablas con sus valores actuales.
 
 La migración 0081 retiró `claves_idempotencia` (quedan 21 tablas): ni la app ni el panel enviaban la cabecera `Idempotency-Key`, y la API la ignora. Repetir una creación con el mismo `id`, que genera el cliente y es la clave primaria, no crea otra fila. Se niega, sin cambiar nada, si hay una clave sin vencer con una petición en curso o creada en los últimos 5 minutos. La reversión recupera la tabla vacía.
+La migración 0082 retiró el segundo factor (quedan 20 tablas): la tabla `segundos_factores`, las columnas `usuarios.segundo_factor_habilitado` y `segundo_factor_activado_en` y su disparador. El secreto y los códigos de respaldo no se copian. La reversión recupera la estructura vacía: ninguna cuenta queda con segundo factor.
 
 La migración 0080 retiró `documentos_privacidad` y `consentimientos` (quedaron 22 tablas). Los textos legales quedan fijos en el código, en `packages/contracts/src/legal-documents.ts`: una sola copia que va en la APK y usan también la API y el panel. La cuenta guarda la última decisión sobre cada uno: `terminos_version` y `terminos_aceptados_en`; `privacidad_version` y `privacidad_aceptada_en`; y `consentimiento_ia_version`, `consentimiento_ia_decision` (`accepted` o `revoked`) y `consentimiento_ia_en`. Cada grupo está completo o vacío (CHECK). Solo la API las escribe y Better Auth no las declara. Una aceptación se conservó solo si su texto era exactamente el incluido (por huella SHA-256 del contenido); si alguna vigente era de otro texto, la migración se niega sin cambiar nada. El historial de decisiones queda solo en el respaldo. La reversión recupera las dos tablas con los textos del código y la última decisión de cada cuenta (ver `docs/LOCAL_DEVELOPMENT.md`).
 
@@ -42,7 +42,7 @@ La migración 0079 retiró `latido_procesos` (quedaron 24 tablas): la API pregun
 
 La migración 0076 unió `correos_recuperacion` y `correos_verificacion` en `autenticacion.correos_autenticacion`. `tipo` (`recovery` o `verification`) elige la clave de cifrado, por eso cada consulta de la cola, de reintentos y de salud filtra por él; el contenido se copia sin volver a cifrar. Solo la verificación exige `expira_en > creado_en` y un contenido de hasta 4096 bytes. La aplicación no puede borrar filas ni cambiar `tipo`. La reversión devuelve cada correo a su tabla.
 
-> Better Auth usa sus propias tablas, renombradas vía configuración (`modelName`/`fields`) a `autenticacion.usuarios`, `autenticacion.cuentas`, `autenticacion.almacen_seguro` y `autenticacion.segundos_factores`; `usuarios.id` es la frontera del dominio. No hay tabla de verificaciones: se guardan cifradas en `almacen_seguro` (la migración 0067 retiró `autenticacion.verificaciones`).
+> Better Auth usa sus propias tablas, renombradas vía configuración (`modelName`/`fields`) a `autenticacion.usuarios`, `autenticacion.cuentas` y `autenticacion.almacen_seguro`; `usuarios.id` es la frontera del dominio. No hay tabla de verificaciones: se guardan cifradas en `almacen_seguro` (la migración 0067 retiró `autenticacion.verificaciones`).
 
 ### Académico
 
@@ -152,11 +152,9 @@ El trabajo restante sale solo de `minutos_estimados` y `porcentaje_progreso`.
 - `avatar` es el único dato del perfil declarado en Better Auth (campo adicional, para elegirlo al registrarse). Las demás columnas del perfil, de la planificación, del rol y de la eliminación no se declaran: sus rutas no las leen ni las escriben.
 - Cada cuenta nueva recibe su fila de `preferencias_usuario` con los valores predeterminados.
 - `usuarios.imagen` es columna de Better Auth; la aplicación no la usa ni la escribe.
-- `usuarios.segundo_factor_habilitado` lo gestiona el plugin `twoFactor` de Better Auth; no se deriva de `segundos_factores` porque el plugin crea la fila sin verificar antes de habilitar y el método OTP habilita sin fila.
 
 ### Snapshots deliberados
 
-- `segundos_factores.codigos_respaldo`: formato propio de Better Auth.
 - columnas de costo de `uso_ia`: snapshot contable del precio vigente.
 
 ### `reglas_disponibilidad`

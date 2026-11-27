@@ -49,7 +49,7 @@ Una lista de tareas informa qué hay que hacer, pero no responde si el tiempo di
 ### 4.1 Capacidades incluidas
 
 - registro, verificación de correo, inicio y cierre de sesión;
-- recuperación de contraseña y segundo factor para personal administrativo;
+- recuperación de contraseña;
 - perfil, avatar, idioma, zona horaria y preferencias;
 - aceptación versionada de términos, privacidad e IA;
 - actividades y subtareas;
@@ -82,8 +82,8 @@ Una lista de tareas informa qué hay que hacer, pero no responde si el tiempo di
 | Actor | Responsabilidades y acceso |
 |---|---|
 | Estudiante | Gestiona su perfil, horario, tareas, planes, IA, avisos, reportes y privacidad. Solo accede a recursos asociados a su `user_id`. |
-| Soporte | Accede al panel con MFA. Consulta usuarios y gestiona reportes. No administra proveedores ni roles. |
-| Administrador | Accede al panel con MFA y sesión reciente. Gestiona cuentas, roles, IA, avisos, auditoría y salud, y consulta los textos legales. |
+| Soporte | Accede al panel con correo y contraseña. Consulta usuarios y gestiona reportes. No administra proveedores ni roles. |
+| Administrador | Accede al panel con correo, contraseña y una sesión posterior a su rol. Gestiona cuentas, roles, IA, avisos, auditoría y salud, y consulta los textos legales. |
 | Worker | Procesa correo, push, avisos programados, planificación, riesgo, eliminación y limpieza. |
 | Proveedor de IA | OpenAI, Anthropic o DeepSeek, siempre detrás de `AiGateway`. |
 | SMTP | Entrega verificación y recuperación cuando está configurado. |
@@ -189,7 +189,7 @@ flowchart LR
 | Lenguaje | TypeScript `~6.0.3`, modo estricto | todas las aplicaciones y paquetes |
 | API | Hono `4.9.8` | HTTP JSON bajo `/v1` |
 | Contratos | Zod `4.6.5`, OpenAPI generado | validación y DTO compartidos |
-| Autenticación | Better Auth `1.7.5`, Argon2id | correo/contraseña, sesiones, TOTP |
+| Autenticación | Better Auth `1.7.5`, Argon2id | correo/contraseña, sesiones |
 | Persistencia | PostgreSQL 16+, `pg`, Kysely, Drizzle ORM | fuente de verdad y repositorios |
 | Dominio temporal | `@js-temporal/polyfill` | zonas horarias y fechas locales |
 | Móvil | React Native CLI `0.86.3`, React `19.2.3` | aplicación Android/iOS |
@@ -547,7 +547,7 @@ Ejemplo:
 | Módulo | Rutas principales |
 |---|---|
 | Salud | `GET /health`, `GET /ready` |
-| Auth | sesión, registro, login, logout, verificación, recuperación y TOTP bajo `/auth/*` |
+| Auth | sesión, registro, login, logout, verificación, recuperación bajo `/auth/*` |
 | Perfil | `GET /me`, `PATCH /me/profile`, onboarding y preferencias |
 | Actividades | CRUD, resumen, progreso y transiciones bajo `/activities` |
 | Subtareas | lista, alta, detalle, edición, archivo y restauración bajo la actividad |
@@ -596,7 +596,7 @@ El control optimista evita sobrescribir cambios hechos desde otro dispositivo.
 
 | Grupo | Tablas representativas |
 |---|---|
-| Auth | `usuarios` (incluye el perfil, la revisión y el estado del planificador, el rol del panel, la solicitud de eliminación y la última decisión sobre cada texto legal), `cuentas`, `almacen_seguro`, `segundos_factores`, `correos_autenticacion` (correos cifrados de verificación y recuperación) |
+| Auth | `usuarios` (incluye el perfil, la revisión y el estado del planificador, el rol del panel, la solicitud de eliminación y la última decisión sobre cada texto legal), `cuentas`, `almacen_seguro`, `correos_autenticacion` (correos cifrados de verificación y recuperación) |
 | Preferencias | `preferencias_usuario` (incluye las de avisos) |
 | Trabajo | `actividades`, `subtareas` |
 | Horario | `eventos_calendario`, `reglas_disponibilidad` |
@@ -619,7 +619,7 @@ El control optimista evita sobrescribir cambios hechos desde otro dispositivo.
 - actividad, evento, regla y perfil con versión positiva;
 - credenciales, push y tokens cifrados antes de persistir.
 
-Son 21 tablas en total. Las 81 migraciones de `packages/db/migrations` son la fuente de verdad evolutiva. `database/schema.sql` es una instantánea de referencia del esquema vigente, generada desde una base migrada; no sirve para instalar el sistema.
+Son 20 tablas en total. Las 82 migraciones de `packages/db/migrations` son la fuente de verdad evolutiva. `database/schema.sql` es una instantánea de referencia del esquema vigente, generada desde una base migrada; no sirve para instalar el sistema.
 
 ## 15. Offline y sincronización móvil
 
@@ -677,7 +677,7 @@ Las claves se cifran con `AI_ENCRYPTION_KEY`, son write-only y nunca regresan al
 | Robo de sesión | Cookie protegida; Keychain/Keystore móvil; sesiones cifradas, revocables y ligadas a versión de cuenta. |
 | Enumeración de correo | Respuestas uniformes en registro, verificación y recuperación. |
 | Contraseña expuesta | Argon2id; nunca se registra ni persiste en claro. |
-| Escalada administrativa | Rol en servidor, MFA obligatorio, sesión fresca, rate limit y auditoría. |
+| Escalada administrativa | Rol en servidor, sesión fresca, rate limit y auditoría. |
 | CSRF/origen administrativo | Validación del origen exacto en mutaciones sensibles. |
 | Reintento duplicado | `id` generado por el cliente, mutation ID y constraints únicos. |
 | Payload abusivo | límite general de 128 KiB y validación estricta. |
@@ -870,7 +870,7 @@ Un cambio está terminado cuando satisface aceptación, validación, autorizaci�
 | Margen | Capacidad disponible menos trabajo restante. |
 | Outbox | En el móvil, cola local de cambios pendientes de sincronizar. |
 | Tombstone | Marca de borrado lógico conservada para sincronización. |
-| Sesión fresca | Sesión administrativa creada después de MFA o del cambio sensible requerido. |
+| Sesión fresca | Sesión del panel creada después de asignar el rol. |
 | Fallback manual | Respuesta tipada que permite continuar sin IA. |
 
 ## 26. Fuentes internas consultadas

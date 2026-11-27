@@ -212,7 +212,6 @@ Selección base: Better Auth en la API y cliente React Native sin Expo. Reglas:
 - admin usa cookie HttpOnly/Secure;
 - sesiones revocables;
 - password reset de un solo uso;
-- MFA admin antes de producción;
 - ninguna ruta confía en rol del cliente.
 
 ## Manejo de errores

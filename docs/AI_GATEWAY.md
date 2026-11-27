@@ -21,8 +21,8 @@ No registra entradas, salidas, prompts completos ni claves.
 
 ## Configuración administrativa
 
-Todas estas rutas exigen rol `admin`, TOTP activo y sesión nueva después de su
-activación y de la asignación del rol. Las mutaciones exigen el origen del panel.
+Todas estas rutas exigen rol `admin` y una sesión posterior a la asignación del
+rol. Las mutaciones exigen el origen del panel.
 Cambios de claves y rutas también exigen confirmar la contraseña actual.
 Las rutas administrativas aplican 120 lecturas y 30 mutaciones por minuto por
 administrador, con respuesta `429` y `Retry-After` al superar el límite.

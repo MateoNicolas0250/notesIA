@@ -96,7 +96,9 @@ ver «Textos legales (0080)»). `0081` retira `claves_idempotencia` (21 tablas):
 respuestas de 24 horas y no se copia. Se aplica con la API y el worker detenidos; si hay una
 clave sin vencer con una petición en curso o creada en los últimos 5 minutos, falla con
 `0081 refused` sin cambiar nada (detener la API anterior y reintentar). Su reversión recupera
-la tabla vacía. Los
+la tabla vacía. `0082` retira
+el segundo factor (20 tablas): su secreto y sus códigos de respaldo no se copian; la reversión
+recupera la estructura vacía. Los
 ejecutores abren siempre la transacción en `read committed`.
 Las cinco se aplican con la API y el worker detenidos, conservan todos los datos y tienen
 reversión en `packages/db/rollback`, que se ejecuta de la más nueva a la más antigua con
@@ -120,7 +122,7 @@ hasta configurar la política aprobada en ambas aplicaciones.
 `0030` indexa el tiempo de uso de IA para agregados administrativos acotados a
 31 días UTC. `0031` añade suspensión versionada de cuentas y paginación por fecha
 de creación. `GET /v1/admin/users` y `PUT /v1/admin/users/:userId/suspension`
-exigen rol admin y TOTP reciente; la mutación pide origen, contraseña y confirmación.
+exigen rol admin y sesión posterior al rol; la mutación pide origen, contraseña y confirmación.
 La suspensión revoca sesiones y bloquea nuevos inicios hasta reactivar.
 `0032` guardaba el último latido del worker; `0079` lo retiró (ver más abajo).
 `0033` permite repetir una alerta de riesgo una vez vencido el enfriamiento.
@@ -533,8 +535,8 @@ bun run dev:admin
 
 El acceso local queda en `http://127.0.0.1:5173/login`. Definir
 `ADMIN_ORIGIN=http://127.0.0.1:5173` en `.env`; Vite envía `/v1` a la API local.
-La cuenta administradora debe completar TOTP y crear una sesión posterior para
-abrir las secciones protegidas.
+La cuenta administradora entra con correo y contraseña. Si recibió el rol con la sesión
+abierta, el panel le pide iniciar sesión otra vez.
 
 En otra terminal, iniciar Metro en el puerto 8082:
 
@@ -577,9 +579,8 @@ Antes de ejecutar la suite de integración local, detener cualquier instancia de
 las pruebas verifican. CI usa una base y procesos exclusivos.
 
 `contracts/openapi.yaml` se genera con `bun run contracts:generate` a partir de
-las 109 rutas explícitas de Hono y los esquemas Zod. También describe las trece
-operaciones de autenticación permitidas, incluidas verificación de correo,
-renovación de códigos de respaldo y rotación de TOTP. `contracts:check` compara el archivo con
+las 109 rutas explícitas de Hono y los esquemas Zod. También describe las ocho
+operaciones de autenticación permitidas, incluida la verificación de correo. `contracts:check` compara el archivo con
 el código y falla si una ruta Hono o el filtro de Better Auth cambian sin actualizar su
 contrato. Las restricciones cruzadas y respuestas de autenticación se validan
 además mediante las pruebas de integración. Otras rutas de Better Auth, como
