@@ -38,7 +38,7 @@ Cada tarea incluye migración (desde 0067), traspaso, pruebas, contratos y docum
 - [x] **T12** Perfil y estado del planificador en `usuarios`; unir preferencias en `preferencias_usuario` · 25 · S3, S6, S8 · alto · delegada, bloque 2 (L38) · commit `79709f1`
 - [x] **T13** Latido por HTTP, verificación final de 22 y barrido de documentación (L25) · 24 · S3, S5 · medio · delegada, bloque 2 (L38) · commit `79709f1`
 - [x] **T10** Documentos y consentimientos · 22 · S5 · alto · S4, S5 · autorizado (L44) · delegada, bloque 3 con barrido de documentación y diagrama ER · commit `bf7fec0`
-- [x] **T14** Quitar `claves_idempotencia` · 21 · S3, S4 (L47) · alto · delegada (contexto largo) · commit PENDIENTE
+- [x] **T14** Quitar `claves_idempotencia` · 21 · S3, S4 (L47) · alto · delegada (contexto largo) · commit `b42f1dd`
 Orden obligatorio: T1 antes de T5 y T10; T2 antes de T4.
 
 ## Log
