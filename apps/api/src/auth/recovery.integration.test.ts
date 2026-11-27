@@ -69,8 +69,9 @@ test("recovery queues encrypted mail, hides account existence, consumes token an
     sourceSpanId: string;
   }>(
     `SELECT contenido_cifrado AS encrypted, traza_id AS "traceId",
-       span_origen_id AS "sourceSpanId" FROM autenticacion.correos_recuperacion m
-     JOIN autenticacion.usuarios u ON u.id = m.usuario_id WHERE u.correo = $1`,
+       span_origen_id AS "sourceSpanId" FROM autenticacion.correos_autenticacion m
+     JOIN autenticacion.usuarios u ON u.id = m.usuario_id
+     WHERE u.correo = $1 AND m.tipo = 'recovery'`,
     [email],
   );
   expect(stored.rows).toHaveLength(1);
@@ -102,8 +103,9 @@ test("recovery queues encrypted mail, hides account existence, consumes token an
   ).toBeNull();
   const finalMail = await created.pool.query<{ state: string; payload: Buffer | null }>(
     `SELECT estado AS state, contenido_cifrado AS payload
-     FROM autenticacion.correos_recuperacion m
-     JOIN autenticacion.usuarios u ON u.id = m.usuario_id WHERE u.correo = $1`,
+     FROM autenticacion.correos_autenticacion m
+     JOIN autenticacion.usuarios u ON u.id = m.usuario_id
+     WHERE u.correo = $1 AND m.tipo = 'recovery'`,
     [email],
   );
   expect(finalMail.rows[0]).toMatchObject({ state: "done", payload: null });
@@ -147,12 +149,12 @@ test("recovery queues encrypted mail, hides account existence, consumes token an
   ).toBe("retry_scheduled");
   const retryRow = await created.pool.query<{ state: string; attempts: number }>(
     `SELECT estado AS state, intentos AS attempts
-     FROM autenticacion.correos_recuperacion WHERE id = $1`,
+     FROM autenticacion.correos_autenticacion WHERE id = $1`,
     [retryId],
   );
   expect(retryRow.rows[0]).toMatchObject({ state: "pending", attempts: 1 });
   await created.pool.query(
-    "UPDATE autenticacion.correos_recuperacion SET disponible_en = now() WHERE id = $1",
+    "UPDATE autenticacion.correos_autenticacion SET disponible_en = now() WHERE id = $1",
     [retryId],
   );
   let deliveryCount = 0;
@@ -173,7 +175,7 @@ test("recovery queues encrypted mail, hides account existence, consumes token an
     1,
   );
   await created.pool.query(
-    "UPDATE autenticacion.correos_recuperacion SET expira_en = now() - interval '1 second' WHERE id = $1",
+    "UPDATE autenticacion.correos_autenticacion SET expira_en = now() - interval '1 second' WHERE id = $1",
     [expiredId],
   );
   expect(

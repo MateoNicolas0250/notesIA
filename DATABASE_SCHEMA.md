@@ -22,12 +22,15 @@ El DDL de referencia se encuentra en `database/schema.sql`.
 
 | Tabla | Función |
 |---|---|
-| `usuarios` | Cuenta y estado. |
+| `usuarios` | Cuenta y estado, rol del panel y solicitud de eliminación. |
 | `credenciales_autenticacion` | Hash de contraseña de referencia. |
 | `sesiones_autenticacion` | Sesiones revocables. |
-| `roles_usuario` | `student` y `admin`. |
 | `perfiles_usuario` | Fuente de verdad del nombre visible, avatar, idioma y zona. |
 | `preferencias_usuario` | Jornada, sesiones, notificaciones e IA. |
+
+La migración 0077 retiró `roles_usuario` y `solicitudes_eliminacion`, que pasan a columnas de `autenticacion.usuarios`. Rol: `rol` (`admin`, `support` o NULL), `rol_version` (0 sin rol), `rol_asignado_en` (una sesión de administración anterior a esta fecha exige entrar de nuevo con segundo factor) y `rol_actualizado_en`. Eliminación: `eliminacion_estado` (`pending`, `blocked` o NULL), `eliminacion_motivo_bloqueo`, `eliminacion_politica_hash`, `eliminacion_solicitada_en` y `eliminacion_ejecutar_en`, todas vacías o la solicitud completa (CHECK), con índice parcial de pendientes. Better Auth no las declara en `additionalFields`, así que el registro y la actualización de usuario no pueden escribirlas ni devolverlas; la API tampoco expone la huella de la política. Quitar un rol lo deja en NULL y versión 0. La reversión recupera las dos tablas con sus valores actuales.
+
+La migración 0076 unió `correos_recuperacion` y `correos_verificacion` en `autenticacion.correos_autenticacion`. `tipo` (`recovery` o `verification`) elige la clave de cifrado, por eso cada consulta de la cola, de reintentos y de salud filtra por él; el contenido se copia sin volver a cifrar. Solo la verificación exige `expira_en > creado_en` y un contenido de hasta 4096 bytes. La aplicación no puede borrar filas ni cambiar `tipo`. La reversión devuelve cada correo a su tabla.
 
 > Better Auth genera sus propias tablas. Sus nombres se renombran vía configuración (`modelName`/`fields`) a `autenticacion.usuarios`, `autenticacion.cuentas` y `autenticacion.almacen_seguro`, sustituyendo las tablas de autenticación de referencia y manteniendo `usuarios.id` como frontera del dominio o adaptando las FK mediante ADR. No hay tabla de verificaciones: se guardan cifradas en `almacen_seguro` (la migración 0067 retiró `autenticacion.verificaciones`).
 
@@ -80,11 +83,11 @@ La migración 0072 unió `proveedores_ia` y `rutas_ia` en `configuracion_ia` y r
 | `notificaciones` | Aviso en la app, lectura y estado de su envío push. |
 | `anuncios` | Avisos escritos desde el panel, para un estudiante o para todos; cada uno crea una notificación por destinatario y queda en la auditoría. |
 | `sesiones_asistente` | Conversaciones con el asistente (mensajes en `contenido` jsonb); una activa por estudiante, las cerradas quedan en el servidor. |
-| `reportes` | Problemas y sugerencias del estudiante; los atiende soporte. |
-| `historial_reportes` | Creación, asignación, cambios de estado y respuestas de cada reporte. |
+| `reportes` | Problemas y sugerencias del estudiante; los atiende soporte. `historial` (JSONB) guarda en orden la creación, asignación, cambios de estado y respuestas. |
 | `documentos_privacidad` | Versiones de términos, privacidad e IA. |
 | `registros_consentimiento` | Decisiones inmutables. |
-| `solicitudes_eliminacion_cuenta` | Flujo de borrado. |
+
+La migración 0075 retiró `historial_reportes`. Cada entrada de `reportes.historial` es `{id, action, actorId, detail, recordedAt}` (fecha en UTC con microsegundos) y la base la protege como bitácora: la aplicación solo puede añadir entradas válidas de una cuenta existente, no puede reescribirlas ni borrar el reporte, y la única excepción es dejar `actorId` en null cuando la cuenta ya no existe, lo que hace un trigger al borrarla. `actorId` es interno: el estudiante nunca recibe el historial y el panel muestra el correo del actor. El borrado en cascada de la cuenta del estudiante sigue eliminando sus reportes. La reversión recupera la tabla con todas las entradas.
 
 La migración 0074 retiró la cola push (`envios_push`) y `bandeja_salida`. El envío pasa a `notificaciones`: `envio_estado` (`pending`, `sending`, `done`, `dead` o NULL si el aviso no sale como push), `envio_intentos`, `envio_disponible_en`, `envio_arrendado_hasta`, `enviado_en` y la traza (`traza_id`, `span_origen_id`). Hay un envío por aviso, a todos los teléfonos, y basta un éxito. Los avisos `plan_applied` dejan de crearse y los existentes se conservan. Solo vuelve a salir lo que seguía pendiente y los eventos pendientes crean antes su aviso (reglas y diferencias en `docs/LOCAL_DEVELOPMENT.md`). Lo demás queda solo en el respaldo; la reversión recupera las dos tablas y repone solo los envíos pendientes.
 
@@ -102,7 +105,6 @@ La migración 0074 retiró la cola push (`envios_push`) y `bandeja_salida`. El e
 erDiagram
     usuarios ||--|| perfiles_usuario : tiene
     usuarios ||--|| preferencias_usuario : configura
-    usuarios ||--o{ roles_usuario : posee
     usuarios ||--o{ actividades : gestiona
     actividades ||--o{ subtareas : contiene
     usuarios ||--o{ eventos_calendario : reserva

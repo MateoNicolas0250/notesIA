@@ -1,4 +1,4 @@
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { type AdminAuditAction, recordAdminAudit } from "./audit";
 import { revokeUserSecureSessions } from "./auth-secure-storage";
 import type { PrivacyDocument, PrivacyLanguage, PrivacyType } from "./privacy-repository";
@@ -72,6 +72,15 @@ function toQueueCounts(row: QueueCounts | undefined) {
   };
 }
 
+/** Administradores con la cuenta activa; se consulta con el bloqueo de roles tomado. */
+async function activeAdmins(client: PoolClient) {
+  const result = await client.query<{ count: string }>(
+    `SELECT count(*)::text AS count FROM autenticacion.usuarios
+     WHERE rol = 'admin' AND suspendido_en IS NULL`,
+  );
+  return Number(result.rows[0]?.count ?? 0);
+}
+
 export function createAdminRepository(pool: Pool, authSecret: string) {
   return {
     async listUsers(cursor: { createdAt: string; id: string } | null) {
@@ -86,12 +95,11 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
         cursorCreatedAt: string;
       }>(
         `SELECT u.id, u.correo AS email, u.nombre AS name,
-           r.rol AS role, u.suspendido_en AS "suspendedAt",
+           u.rol AS role, u.suspendido_en AS "suspendedAt",
            u.estado_version AS version, u.creado_en AS "createdAt",
            to_char(u.creado_en AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
              AS "cursorCreatedAt"
          FROM autenticacion.usuarios u
-         LEFT JOIN autenticacion.roles_usuario r ON r.usuario_id = u.id
          WHERE ($1::timestamptz IS NULL OR (u.creado_en, u.id) < ($1, $2::uuid))
          ORDER BY u.creado_en DESC, u.id DESC LIMIT 21`,
         [cursor?.createdAt ?? null, cursor?.id ?? null],
@@ -126,7 +134,7 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
         `SELECT u.id, u.correo AS email, u.nombre AS name,
            u.correo_verificado AS "emailVerified",
            u.segundo_factor_habilitado AS "twoFactorEnabled",
-           r.rol AS role, u.suspendido_en AS "suspendedAt", u.estado_version AS version,
+           u.rol AS role, u.suspendido_en AS "suspendedAt", u.estado_version AS version,
            u.creado_en AS "createdAt", u.actualizado_en AS "updatedAt",
            p.nombre AS "displayName", p.zona_horaria AS "timeZone", p.avatar,
            p.configuracion_inicial_en AS "onboardingCompletedAt",
@@ -142,10 +150,8 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
             WHERE rule.usuario_id = u.id AND rule.archivado_en IS NULL) AS "studyHours",
            (SELECT count(*)::int FROM dominio.dispositivos_push d
             WHERE d.usuario_id = u.id) AS "pushDevices",
-           (SELECT s.solicitada_en FROM dominio.solicitudes_eliminacion s
-            WHERE s.usuario_id = u.id) AS "deletionRequestedAt"
+           u.eliminacion_solicitada_en AS "deletionRequestedAt"
          FROM autenticacion.usuarios u
-         LEFT JOIN autenticacion.roles_usuario r ON r.usuario_id = u.id
          LEFT JOIN dominio.perfiles_usuario p ON p.usuario_id = u.id
          WHERE u.id = $1`,
         [userId],
@@ -163,11 +169,8 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
           suspendedAt: Date | null;
           role: "admin" | "support" | null;
         }>(
-          `SELECT u.estado_version AS version, u.suspendido_en AS "suspendedAt",
-             r.rol AS role
-           FROM autenticacion.usuarios u
-           LEFT JOIN autenticacion.roles_usuario r ON r.usuario_id = u.id
-           WHERE u.id = $1 FOR UPDATE OF u`,
+          `SELECT estado_version AS version, suspendido_en AS "suspendedAt", rol AS role
+           FROM autenticacion.usuarios WHERE id = $1 FOR UPDATE`,
           [userId],
         );
         const user = found.rows[0];
@@ -236,7 +239,7 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
              count(*) FILTER (WHERE estado = 'dead')::text AS dead,
              min(disponible_en) FILTER (WHERE estado = 'pending' AND disponible_en <= now())
                AS "oldestReadyAt"
-           FROM autenticacion.correos_recuperacion`,
+           FROM autenticacion.correos_autenticacion WHERE tipo = 'recovery'`,
           ),
           pool.query<QueueCounts>(
             `SELECT count(*) FILTER (WHERE estado = 'pending')::text AS pending,
@@ -245,7 +248,7 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
              count(*) FILTER (WHERE estado = 'dead')::text AS dead,
              min(disponible_en) FILTER (WHERE estado = 'pending' AND disponible_en <= now())
                AS "oldestReadyAt"
-           FROM autenticacion.correos_verificacion`,
+           FROM autenticacion.correos_autenticacion WHERE tipo = 'verification'`,
           ),
           pool.query<{ lastSeenAt: Date; seenRecently: boolean }>(
             `SELECT visto_en AS "lastSeenAt",
@@ -300,18 +303,16 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
     /** Rol del personal (admin o soporte) con la cuenta activa; null si no es personal. */
     async staffRole(userId: string) {
       const result = await pool.query<{ role: "admin" | "support" }>(
-        `SELECT r.rol AS role FROM autenticacion.roles_usuario r
-         JOIN autenticacion.usuarios u ON u.id = r.usuario_id
-         WHERE r.usuario_id = $1 AND u.suspendido_en IS NULL LIMIT 1`,
+        `SELECT rol AS role FROM autenticacion.usuarios
+         WHERE id = $1 AND rol IS NOT NULL AND suspendido_en IS NULL`,
         [userId],
       );
       return result.rows[0]?.role ?? null;
     },
     async isAdmin(userId: string) {
       const result = await pool.query(
-        `SELECT 1 FROM autenticacion.roles_usuario r
-         JOIN autenticacion.usuarios u ON u.id = r.usuario_id
-         WHERE r.usuario_id = $1 AND r.rol = 'admin' AND u.suspendido_en IS NULL LIMIT 1`,
+        `SELECT 1 FROM autenticacion.usuarios
+         WHERE id = $1 AND rol = 'admin' AND suspendido_en IS NULL`,
         [userId],
       );
       return result.rowCount === 1;
@@ -319,12 +320,11 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
     async hasFreshMfaSession(userId: string, sessionCreatedAt: Date) {
       const result = await pool.query(
         `SELECT 1 FROM autenticacion.usuarios u
-         JOIN autenticacion.roles_usuario r ON r.usuario_id = u.id
-         WHERE u.id = $1 AND r.rol IN ('admin', 'support')
+         WHERE u.id = $1 AND u.rol IN ('admin', 'support')
            AND u.suspendido_en IS NULL
            AND u.segundo_factor_habilitado = true
            AND u.segundo_factor_activado_en IS NOT NULL
-           AND $2::timestamptz > greatest(u.segundo_factor_activado_en, r.asignado_en)
+           AND $2::timestamptz > greatest(u.segundo_factor_activado_en, u.rol_asignado_en)
          LIMIT 1`,
         [userId, sessionCreatedAt],
       );
@@ -462,14 +462,14 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
         cursorAssignedAt: string;
         updatedAt: Date;
       }>(
-        `SELECT r.usuario_id AS "userId", u.correo AS email, r.rol AS role,
-           r.version, r.asignado_en AS "assignedAt", r.actualizado_en AS "updatedAt",
-           to_char(r.asignado_en AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+        `SELECT id AS "userId", correo AS email, rol AS role, rol_version AS version,
+           rol_asignado_en AS "assignedAt", rol_actualizado_en AS "updatedAt",
+           to_char(rol_asignado_en AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
              AS "cursorAssignedAt"
-         FROM autenticacion.roles_usuario r
-         JOIN autenticacion.usuarios u ON u.id = r.usuario_id
-         WHERE ($1::timestamptz IS NULL OR (r.asignado_en, r.usuario_id) < ($1, $2::uuid))
-         ORDER BY r.asignado_en DESC, r.usuario_id DESC LIMIT 21`,
+         FROM autenticacion.usuarios
+         WHERE rol IS NOT NULL
+           AND ($1::timestamptz IS NULL OR (rol_asignado_en, id) < ($1, $2::uuid))
+         ORDER BY rol_asignado_en DESC, id DESC LIMIT 21`,
         [cursor?.assignedAt ?? null, cursor?.id ?? null],
       );
       return result.rows;
@@ -479,21 +479,22 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
       try {
         await client.query("BEGIN");
         await client.query("SELECT pg_advisory_xact_lock(hashtext('notesia-admin-roles'))");
-        const user = await client.query<{ active: boolean }>(
-          "SELECT suspendido_en IS NULL AS active FROM autenticacion.usuarios WHERE id = $1",
+        const found = await client.query<{
+          active: boolean;
+          role: "admin" | "support" | null;
+          version: number;
+        }>(
+          `SELECT suspendido_en IS NULL AS active, rol AS role, rol_version AS version
+           FROM autenticacion.usuarios WHERE id = $1 FOR NO KEY UPDATE`,
           [userId],
         );
-        if (!user.rowCount) {
+        const current = found.rows[0];
+        if (!current) {
           await client.query("ROLLBACK");
           return { kind: "not_found" as const };
         }
-        const existing = await client.query<{ role: "admin" | "support"; version: number }>(
-          `SELECT rol AS role, version FROM autenticacion.roles_usuario
-           WHERE usuario_id = $1 FOR UPDATE`,
-          [userId],
-        );
-        const current = existing.rows[0];
-        if ((current?.version ?? 0) !== version) {
+        // Sin rol, la versión es 0.
+        if (current.version !== version) {
           await client.query("ROLLBACK");
           return { kind: "version_conflict" as const };
         }
@@ -501,36 +502,23 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
           await client.query("ROLLBACK");
           return { kind: "self_change" as const };
         }
-        if (current?.role === "admin" && role !== "admin" && user.rows[0]?.active) {
-          const count = await client.query<{ count: string }>(
-            `SELECT count(*)::text AS count FROM autenticacion.roles_usuario r
-             JOIN autenticacion.usuarios u ON u.id = r.usuario_id
-             WHERE r.rol = 'admin' AND u.suspendido_en IS NULL`,
-          );
-          if (Number(count.rows[0]?.count ?? 0) <= 1) {
+        if (current.role === "admin" && role !== "admin" && current.active) {
+          if ((await activeAdmins(client)) <= 1) {
             await client.query("ROLLBACK");
             return { kind: "last_admin" as const };
           }
         }
-        if (current?.role === role) {
+        if (current.role === role) {
           await client.query("COMMIT");
           return { kind: "unchanged" as const, version };
         }
-        const action = current ? "role.changed" : "role.assigned";
+        const action = current.role ? "role.changed" : "role.assigned";
         const nextVersion = version + 1;
-        if (current) {
-          await client.query(
-            `UPDATE autenticacion.roles_usuario SET rol = $2, version = $3,
-               asignado_en = now(), actualizado_en = now() WHERE usuario_id = $1`,
-            [userId, role, nextVersion],
-          );
-        } else {
-          await client.query(
-            `INSERT INTO autenticacion.roles_usuario (usuario_id, rol)
-             VALUES ($1,$2)`,
-            [userId, role],
-          );
-        }
+        await client.query(
+          `UPDATE autenticacion.usuarios SET rol = $2, rol_version = $3,
+             rol_asignado_en = now(), rol_actualizado_en = now() WHERE id = $1`,
+          [userId, role, nextVersion],
+        );
         await recordAdminAudit(client, actorId, { action, targetId: userId });
         await client.query("COMMIT");
         return { kind: "saved" as const, version: nextVersion };
@@ -552,10 +540,9 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
           version: number;
           active: boolean;
         }>(
-          `SELECT r.rol AS role, r.version, u.suspendido_en IS NULL AS active
-           FROM autenticacion.roles_usuario r
-           JOIN autenticacion.usuarios u ON u.id = r.usuario_id
-           WHERE r.usuario_id = $1 FOR UPDATE OF r`,
+          `SELECT rol AS role, rol_version AS version, suspendido_en IS NULL AS active
+           FROM autenticacion.usuarios
+           WHERE id = $1 AND rol IS NOT NULL FOR NO KEY UPDATE`,
           [userId],
         );
         const current = existing.rows[0];
@@ -568,19 +555,16 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
           return { kind: "version_conflict" as const };
         }
         if (current.role === "admin" && current.active) {
-          const count = await client.query<{ count: string }>(
-            `SELECT count(*)::text AS count FROM autenticacion.roles_usuario r
-             JOIN autenticacion.usuarios u ON u.id = r.usuario_id
-             WHERE r.rol = 'admin' AND u.suspendido_en IS NULL`,
-          );
-          if (Number(count.rows[0]?.count ?? 0) <= 1) {
+          if ((await activeAdmins(client)) <= 1) {
             await client.query("ROLLBACK");
             return { kind: "last_admin" as const };
           }
         }
-        await client.query("DELETE FROM autenticacion.roles_usuario WHERE usuario_id = $1", [
-          userId,
-        ]);
+        await client.query(
+          `UPDATE autenticacion.usuarios SET rol = NULL, rol_version = 0,
+             rol_asignado_en = NULL, rol_actualizado_en = NULL WHERE id = $1`,
+          [userId],
+        );
         await recordAdminAudit(client, actorId, { action: "role.removed", targetId: userId });
         await client.query("COMMIT");
         return { kind: "removed" as const };

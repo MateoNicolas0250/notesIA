@@ -198,9 +198,8 @@ export function createAuth(options: AuthOptions) {
             }>(
               `SELECT suspendido_en IS NULL AS active, estado_version AS version
                  , correo_verificado AS "emailVerified"
-                 , EXISTS (SELECT 1 FROM autenticacion.roles_usuario r WHERE r.usuario_id = u.id)
-                   AS staff
-               FROM autenticacion.usuarios u WHERE id = $1`,
+                 , rol IS NOT NULL AS staff
+               FROM autenticacion.usuarios WHERE id = $1`,
               [session.userId],
             );
             // Las cuentas de administración solo entran al panel web, nunca a la app.

@@ -9,10 +9,10 @@ const sections = [
   },
   {
     name: "roles",
-    sql: `SELECT rol AS role, version, asignado_en AS "assignedAt",
-    actualizado_en AS "updatedAt"
-    FROM autenticacion.roles_usuario WHERE usuario_id = $1
-    ORDER BY usuario_id LIMIT $2 OFFSET $3`,
+    sql: `SELECT rol AS role, rol_version AS version, rol_asignado_en AS "assignedAt",
+    rol_actualizado_en AS "updatedAt"
+    FROM autenticacion.usuarios WHERE id = $1 AND rol IS NOT NULL
+    ORDER BY id LIMIT $2 OFFSET $3`,
   },
   {
     name: "profile",
@@ -118,10 +118,10 @@ const sections = [
   },
   {
     name: "deletionRequest",
-    sql: `SELECT estado AS status, motivo_bloqueo AS "blockedReason",
-    solicitada_en AS "requestedAt", ejecutar_en AS "executeAt"
-    FROM dominio.solicitudes_eliminacion WHERE usuario_id = $1
-    ORDER BY usuario_id LIMIT $2 OFFSET $3`,
+    sql: `SELECT eliminacion_estado AS status, eliminacion_motivo_bloqueo AS "blockedReason",
+    eliminacion_solicitada_en AS "requestedAt", eliminacion_ejecutar_en AS "executeAt"
+    FROM autenticacion.usuarios WHERE id = $1 AND eliminacion_estado IS NOT NULL
+    ORDER BY id LIMIT $2 OFFSET $3`,
   },
   {
     name: "consents",

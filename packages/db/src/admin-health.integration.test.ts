@@ -158,4 +158,37 @@ test("system health counts one push per notification and forgets old failed ones
     dead: 1,
     oldestReadyAt: expect.any(String),
   });
+  // Los dos correos comparten tabla: cada cola cuenta solo los de su tipo.
+  const mails: Array<[string, string]> = [
+    ["recovery", "pending"],
+    ["recovery", "sending"],
+    ["recovery", "dead"],
+    ["recovery", "dead"],
+    ["verification", "pending"],
+    ["verification", "pending"],
+    ["verification", "done"],
+  ];
+  for (const [type, state] of mails)
+    await seed.query(
+      `INSERT INTO autenticacion.correos_autenticacion
+         (id, tipo, usuario_id, contenido_cifrado, estado, expira_en)
+       VALUES (gen_random_uuid(), $1, $2, $3, $4, now() + interval '1 hour')`,
+      [type, userId, ["pending", "sending"].includes(state) ? Buffer.from([1]) : null, state],
+    );
+  const queues = (await createAdminRepository(runtime, "synthetic-auth-secret").systemHealth())
+    .queues;
+  expect(queues.recoveryMail).toEqual({
+    pending: 1,
+    ready: 1,
+    inFlight: 1,
+    dead: 2,
+    oldestReadyAt: expect.any(String),
+  });
+  expect(queues.verificationMail).toEqual({
+    pending: 2,
+    ready: 2,
+    inFlight: 0,
+    dead: 0,
+    oldestReadyAt: expect.any(String),
+  });
 });

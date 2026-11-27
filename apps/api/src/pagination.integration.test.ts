@@ -173,8 +173,9 @@ test("admin cursors preserve microseconds for users, documents, audit and roles"
       [actor, `${actor}@example.test`, preciseTime(index)],
     );
     await seed.query(
-      `insert into autenticacion.roles_usuario (usuario_id, rol, asignado_en)
-       values ($1,'support',$2::timestamptz)`,
+      `update autenticacion.usuarios set rol = 'support', rol_version = 1,
+         rol_asignado_en = $2::timestamptz, rol_actualizado_en = $2::timestamptz
+       where id = $1`,
       [actor, preciseTime(index)],
     );
   }

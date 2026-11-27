@@ -20,7 +20,7 @@ export async function purgeUnverifiedAccounts(
        SELECT u.id FROM autenticacion.usuarios u
        WHERE u.correo_verificado = false
          AND u.creado_en <= now() - make_interval(hours => $2)
-         AND NOT EXISTS (SELECT 1 FROM autenticacion.roles_usuario r WHERE r.usuario_id = u.id)
+         AND u.rol IS NULL
        ORDER BY u.creado_en, u.id LIMIT $1 FOR UPDATE SKIP LOCKED
      )
      DELETE FROM autenticacion.usuarios u USING stale WHERE u.id = stale.id`,

@@ -9,7 +9,6 @@ CREATE EXTENSION IF NOT EXISTS citext;
 CREATE EXTENSION IF NOT EXISTS btree_gist;
 
 CREATE TYPE estado_usuario AS ENUM ('pending', 'active', 'suspended', 'deleted');
-CREATE TYPE rol_app AS ENUM ('student', 'admin');
 CREATE TYPE plataforma_dispositivo AS ENUM ('android', 'ios', 'web');
 CREATE TYPE tipo_actividad AS ENUM ('academic_task', 'exam', 'personal', 'routine');
 CREATE TYPE estado_actividad AS ENUM ('backlog', 'planned', 'in_progress', 'completed', 'cancelled', 'archived');
@@ -36,7 +35,6 @@ CREATE TYPE estado_notificacion AS ENUM ('pending', 'processing', 'sent', 'faile
 CREATE TYPE canal_notificacion AS ENUM ('in_app', 'push', 'email');
 CREATE TYPE tipo_documento_privacidad AS ENUM ('terms', 'privacy', 'ai_consent');
 CREATE TYPE decision_consentimiento AS ENUM ('accepted', 'revoked');
-CREATE TYPE estado_solicitud_eliminacion AS ENUM ('requested', 'confirmed', 'processing', 'completed', 'cancelled');
 CREATE TYPE estado_salida AS ENUM ('pending', 'processing', 'processed', 'failed');
 
 CREATE TABLE usuarios (
@@ -48,7 +46,29 @@ CREATE TABLE usuarios (
   creado_en timestamptz NOT NULL DEFAULT now(),
   actualizado_en timestamptz NOT NULL DEFAULT now(),
   eliminado_en timestamptz,
-  version integer NOT NULL DEFAULT 1 CHECK (version > 0)
+  version integer NOT NULL DEFAULT 1 CHECK (version > 0),
+  -- Rol del panel: sin rol, NULL y versión 0.
+  rol text CHECK (rol IN ('admin', 'support')),
+  rol_version integer NOT NULL DEFAULT 0,
+  rol_asignado_en timestamptz,
+  rol_actualizado_en timestamptz,
+  -- Solicitud de eliminación: completa o ausente.
+  eliminacion_estado text CHECK (eliminacion_estado IN ('pending', 'blocked')),
+  eliminacion_motivo_bloqueo text
+    CHECK (eliminacion_motivo_bloqueo IN ('last_admin', 'policy_mismatch')),
+  eliminacion_politica_hash bytea CHECK (octet_length(eliminacion_politica_hash) = 32),
+  eliminacion_solicitada_en timestamptz,
+  eliminacion_ejecutar_en timestamptz CHECK (eliminacion_ejecutar_en > eliminacion_solicitada_en),
+  CHECK (
+    (rol IS NULL AND rol_version = 0 AND num_nulls(rol_asignado_en, rol_actualizado_en) = 2)
+    OR (rol IS NOT NULL AND rol_version > 0
+      AND num_nulls(rol_asignado_en, rol_actualizado_en) = 0)),
+  CHECK (
+    (eliminacion_estado IS NULL AND num_nulls(eliminacion_motivo_bloqueo,
+      eliminacion_politica_hash, eliminacion_solicitada_en, eliminacion_ejecutar_en) = 4)
+    OR (eliminacion_estado IS NOT NULL AND num_nulls(eliminacion_politica_hash,
+      eliminacion_solicitada_en, eliminacion_ejecutar_en) = 0
+      AND (eliminacion_estado = 'blocked') = (eliminacion_motivo_bloqueo IS NOT NULL)))
 );
 CREATE UNIQUE INDEX usuarios_correo_activo_uq
   ON usuarios (correo) WHERE eliminado_en IS NULL;
@@ -78,14 +98,6 @@ CREATE TABLE sesiones_autenticacion (
 );
 CREATE INDEX sesiones_autenticacion_activas_idx
   ON sesiones_autenticacion (usuario_id, expira_en) WHERE revocado_en IS NULL;
-
-CREATE TABLE roles_usuario (
-  usuario_id uuid NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
-  rol rol_app NOT NULL,
-  otorgado_por uuid REFERENCES usuarios(id) ON DELETE SET NULL,
-  otorgado_en timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (usuario_id, rol)
-);
 
 CREATE TABLE perfiles_usuario (
   usuario_id uuid PRIMARY KEY REFERENCES usuarios(id) ON DELETE CASCADE,
@@ -467,21 +479,6 @@ CREATE TABLE registros_consentimiento (
 CREATE INDEX registros_consentimiento_usuario_idx
   ON registros_consentimiento (usuario_id, creado_en DESC);
 
-CREATE TABLE solicitudes_eliminacion_cuenta (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  usuario_id uuid NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
-  estado estado_solicitud_eliminacion NOT NULL DEFAULT 'requested',
-  solicitado_en timestamptz NOT NULL DEFAULT now(),
-  confirmado_en timestamptz,
-  programado_para timestamptz,
-  completado_en timestamptz,
-  motivo_cancelacion text,
-  actualizado_en timestamptz NOT NULL DEFAULT now()
-);
-CREATE UNIQUE INDEX solicitudes_eliminacion_cuenta_abierta_uq
-  ON solicitudes_eliminacion_cuenta (usuario_id)
-  WHERE estado IN ('requested', 'confirmed', 'processing');
-
 -- Sin claves foráneas: la auditoría sobrevive a la cuenta. La aplicación solo lee y añade.
 CREATE TABLE auditoria (
   id uuid PRIMARY KEY,
@@ -609,10 +606,6 @@ FOR EACH ROW EXECUTE FUNCTION establecer_actualizado_en_y_version('versioned');
 
 CREATE TRIGGER notificaciones_actualizado_trg
 BEFORE UPDATE ON notificaciones
-FOR EACH ROW EXECUTE FUNCTION establecer_actualizado_en_y_version('plain');
-
-CREATE TRIGGER solicitudes_eliminacion_cuenta_actualizado_trg
-BEFORE UPDATE ON solicitudes_eliminacion_cuenta
 FOR EACH ROW EXECUTE FUNCTION establecer_actualizado_en_y_version('plain');
 
 COMMIT;

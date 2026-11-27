@@ -119,8 +119,9 @@ test("registration requires an encrypted, expiring email verification before any
     }>(
       `SELECT contenido_cifrado AS encrypted, traza_id AS "traceId",
          span_origen_id AS "sourceSpanId"
-       FROM autenticacion.correos_verificacion v
-       JOIN autenticacion.usuarios u ON u.id = v.usuario_id WHERE u.correo = $1`,
+       FROM autenticacion.correos_autenticacion v
+       JOIN autenticacion.usuarios u ON u.id = v.usuario_id
+       WHERE u.correo = $1 AND v.tipo = 'verification'`,
       [email],
     );
     expect(queued.rows).toHaveLength(1);

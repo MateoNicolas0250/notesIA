@@ -99,8 +99,7 @@ export function createAnnouncementRepository(pool: Pool) {
              WHERE prefs.notificaciones_habilitadas
                AND ($2::uuid IS NOT NULL AND prefs.usuario_id = $2 OR $2::uuid IS NULL
                  AND u.suspendido_en IS NULL
-                 AND NOT EXISTS (SELECT 1 FROM autenticacion.roles_usuario r
-                   WHERE r.usuario_id = u.id))
+                 AND u.rol IS NULL)
            ), created AS (
              INSERT INTO dominio.notificaciones
                (id, usuario_id, tipo, anuncio_id, creada_en, envio_estado, envio_disponible_en)

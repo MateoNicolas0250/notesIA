@@ -3,6 +3,7 @@
 import { expect } from "bun:test";
 import type { Client } from "pg";
 import { createAiKeyCipher } from "../../../apps/api/src/modules/ai/key-cipher";
+import { createAuthMailCipher } from "../src/auth-mail-crypto";
 import { createPushTokenCipher } from "../src/push-crypto";
 
 type Row = Record<string, unknown>;
@@ -277,6 +278,61 @@ const PUSH_SEED = `
 
 /** Planes cuyo aviso seguía en la bandeja de salida y 0074 debe crear. */
 const DELIVERED_BY_0074 = [pushPlan(2), pushPlan(3), pushPlan(4)];
+
+/** Cuentas propias de T8 y T11: quien atiende reportes y quien no tiene rol ni solicitud. */
+export const HISTORY_ACTOR = "a0000000-0000-4000-8000-0000000000f1";
+export const PLAIN_USER = "a0000000-0000-4000-8000-0000000000f2";
+const HISTORY_REPORT = "c0000000-0000-4000-8000-000000000002";
+const SILENT_REPORT = "c0000000-0000-4000-8000-0000000000f8";
+const historyId = (suffix: string) => `c1000000-0000-4000-8000-0000000000${suffix}`;
+const historyRow = (
+  suffix: string,
+  actor: string | null,
+  action: string,
+  detail: string,
+  at: string,
+) =>
+  `('${historyId(suffix)}', '${HISTORY_REPORT}', ${actor ? `'${actor}'` : "null"}, '${action}',
+    '${detail}', '2026-01-09T${at}Z')`;
+
+export const AUTH_MAIL_SECRET = "synthetic-auth-mail-secret-with-at-least-32-characters";
+const MAIL_PURPOSES = {
+  recovery: "notesia-recovery-mail-v1",
+  verification: "notesia-verification-mail-v1",
+} as const;
+type MailType = keyof typeof MAIL_PURPOSES;
+export const mailCipher = (type: MailType) =>
+  createAuthMailCipher(AUTH_MAIL_SECRET, MAIL_PURPOSES[type]);
+const mailLink = (type: MailType, state: string) => `https://example.test/${type}/${state}`;
+const MAIL_USER = "a0000000-0000-4000-8000-000000000001";
+const mailId = (type: MailType, number: number) =>
+  `${type === "recovery" ? "a2" : "a3"}000000-0000-4000-8000-0000000000f${number}`;
+/** Un correo de cada estado, cifrado con la clave real de su tipo. */
+const MAIL_STATES = [
+  { number: 1, state: "pending", attempts: 4 },
+  { number: 2, state: "sending", attempts: 2 },
+  { number: 3, state: "done", attempts: 1 },
+  { number: 4, state: "dead", attempts: 5 },
+] as const;
+const isOpen = (state: string) => state === "pending" || state === "sending";
+const mailSeed = (type: MailType) =>
+  `insert into autenticacion.correos_${type === "recovery" ? "recuperacion" : "verificacion"}
+     (id, usuario_id, contenido_cifrado, estado, intentos, disponible_en, expira_en, creado_en,
+      procesado_en, traza_id, span_origen_id) values ${MAIL_STATES.map(
+        ({ number, state, attempts }) => {
+          const id = mailId(type, number);
+          const payload = isOpen(state)
+            ? `decode('${mailCipher(type)
+                .encrypt(id, MAIL_USER, mailLink(type, state))
+                .toString("hex")}', 'hex')`
+            : "null";
+          return `('${id}', '${MAIL_USER}', ${payload}, '${state}', ${attempts},
+            '2026-01-1${number}T10:00:00.00000${number}Z', '2099-03-0${number}T00:00:00Z',
+            '2026-01-0${number}T09:00:00.12345${number}Z',
+            ${isOpen(state) ? "null" : `'2026-01-1${number}T11:00:00Z'`},
+            repeat('${number}', 32), repeat('${number + 4}', 16))`;
+        },
+      )};`;
 
 export const migrationDataCases: MigrationDataCase[] = [
   {
@@ -788,6 +844,124 @@ export const migrationDataCases: MigrationDataCase[] = [
         notice(3, PUSH_USER, null),
         notice(4, NO_PUSH_USER, null),
       ]);
+    },
+  },
+  {
+    name: "T8: el historial de cada reporte pasa a una columna del propio reporte",
+    // Las cuatro acciones, sin actor, un detalle anidado, microsegundos, un empate de fecha que
+    // decide el identificador y un reporte sin historial.
+    seed: `
+      insert into autenticacion.usuarios (id, nombre, correo, correo_verificado) values
+        ('${HISTORY_ACTOR}', 'Soporte sintético', 'history-actor@example.test', true),
+        ('${PLAIN_USER}', 'Cuenta sin rol', 'plain-user@example.test', true);
+      insert into dominio.reportes (id, usuario_id, tipo, titulo, descripcion)
+      values ('${SILENT_REPORT}', '${PLAIN_USER}', 'account', 'Sin historial', 'Sintético');
+      insert into dominio.historial_reportes
+        (id, reporte_id, actor_id, accion, detalle, registrado_en) values
+        ${[
+          historyRow(
+            "f4",
+            null,
+            "status_changed",
+            '{"from": "in_review", "to": "closed", "extra": [1, null, "á"]}',
+            "10:00:00.000002",
+          ),
+          historyRow("f2", HISTORY_ACTOR, "assigned", "{}", "09:00:00.123456"),
+          historyRow("f9", MAIL_USER, "replied", '{"reply": "Texto"}', "10:00:00.000001"),
+          historyRow("f3", MAIL_USER, "created", "{}", "08:00:00"),
+          historyRow("f1", HISTORY_ACTOR, "status_changed", "{}", "10:00:00.000001"),
+        ]};
+    `,
+    removes: ["dominio.historial_reportes"],
+    relocated: {
+      "dominio.historial_reportes": `
+        select (entry ->> 'id')::uuid as id, r.id as reporte_id,
+          (entry ->> 'actorId')::uuid as actor_id, entry ->> 'action' as accion,
+          entry -> 'detail' as detalle, (entry ->> 'recordedAt')::timestamptz as registrado_en
+        from dominio.reportes r cross join lateral jsonb_array_elements(r.historial) as entry`,
+    },
+    verify: async (db) => {
+      const result = await db.query<{ id: string; ids: string[]; times: string[] }>(
+        `select r.id, coalesce(array_agg(h.entry ->> 'id' order by h.place)
+             filter (where h.entry is not null), '{}') as ids,
+           coalesce(array_agg(h.entry ->> 'recordedAt' order by h.place)
+             filter (where h.entry is not null), '{}') as times
+         from dominio.reportes r left join lateral
+           jsonb_array_elements(r.historial) with ordinality as h(entry, place) on true
+         where r.id = any($1::uuid[]) group by r.id order by r.id`,
+        [[HISTORY_REPORT, SILENT_REPORT]],
+      );
+      expect(result.rows[0]?.ids).toEqual(["f3", "f2", "f1", "f9", "f4"].map(historyId));
+      expect(result.rows[0]?.times[1]).toBe("2026-01-09T09:00:00.123456Z");
+      expect(result.rows[1]).toEqual({ id: SILENT_REPORT, ids: [], times: [] });
+    },
+  },
+  {
+    name: "T9: los correos de recuperación y verificación quedan en una sola tabla",
+    seed: mailSeed("recovery") + mailSeed("verification"),
+    removes: ["autenticacion.correos_recuperacion", "autenticacion.correos_verificacion"],
+    relocated: Object.fromEntries(
+      (["recovery", "verification"] as const).map((type) => [
+        `autenticacion.correos_${type === "recovery" ? "recuperacion" : "verificacion"}`,
+        `select id, usuario_id, contenido_cifrado, estado, intentos, disponible_en, expira_en,
+           creado_en, procesado_en, traza_id, span_origen_id
+         from autenticacion.correos_autenticacion where tipo = '${type}'`,
+      ]),
+    ),
+    verify: async (db) => {
+      for (const type of ["recovery", "verification"] as const)
+        for (const { number, state } of MAIL_STATES.filter((mail) => isOpen(mail.state))) {
+          const id = mailId(type, number);
+          const found = await db.query<{ type: MailType; payload: Buffer }>(
+            `select tipo as type, contenido_cifrado as payload
+             from autenticacion.correos_autenticacion where id = $1`,
+            [id],
+          );
+          const mail = found.rows[0];
+          if (!mail) throw new Error("Missing migrated mail");
+          expect(mail.type).toBe(type);
+          expect(mailCipher(type).decrypt(id, MAIL_USER, mail.payload)).toBe(mailLink(type, state));
+          const other = type === "recovery" ? "verification" : "recovery";
+          expect(() => mailCipher(other).decrypt(id, MAIL_USER, mail.payload)).toThrow();
+        }
+    },
+  },
+  {
+    name: "T11: el rol y la solicitud de eliminación pasan a columnas de la cuenta",
+    // Los dos roles con versión y fechas distintas, y una solicitud de cada estado y motivo
+    // (la pendiente y la del último administrador ya vienen en la semilla común).
+    seed: `
+      insert into autenticacion.roles_usuario
+        (usuario_id, rol, version, asignado_en, actualizado_en)
+      values ('${HISTORY_ACTOR}', 'support', 7, '2026-01-03T04:05:06.000007Z',
+        '2026-01-08T09:10:11.000012Z');
+      insert into dominio.solicitudes_eliminacion
+        (usuario_id, estado, motivo_bloqueo, politica_hash, solicitada_en, ejecutar_en)
+      values ('${HISTORY_ACTOR}', 'blocked', 'policy_mismatch', decode(repeat('ef', 32), 'hex'),
+        '2026-01-05T00:00:00.000005Z', '2026-01-12T00:00:00.000006Z');
+    `,
+    removes: ["autenticacion.roles_usuario", "dominio.solicitudes_eliminacion"],
+    relocated: {
+      "autenticacion.roles_usuario": `
+        select id as usuario_id, rol, rol_asignado_en as asignado_en, rol_version as version,
+          rol_actualizado_en as actualizado_en
+        from autenticacion.usuarios where rol is not null`,
+      "dominio.solicitudes_eliminacion": `
+        select id as usuario_id, eliminacion_estado as estado,
+          eliminacion_motivo_bloqueo as motivo_bloqueo,
+          eliminacion_politica_hash as politica_hash,
+          eliminacion_solicitada_en as solicitada_en, eliminacion_ejecutar_en as ejecutar_en
+        from autenticacion.usuarios where eliminacion_estado is not null`,
+    },
+    verify: async (db) => {
+      const plain = await db.query(
+        `select rol, rol_version, rol_asignado_en, rol_actualizado_en, eliminacion_estado,
+           eliminacion_motivo_bloqueo, eliminacion_politica_hash, eliminacion_solicitada_en,
+           eliminacion_ejecutar_en
+         from autenticacion.usuarios where id = $1`,
+        [PLAIN_USER],
+      );
+      expect(Object.values(plain.rows[0] ?? {})).toEqual([null, 0, ...Array(7).fill(null)]);
     },
   },
 ];

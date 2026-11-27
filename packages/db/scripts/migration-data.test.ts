@@ -19,10 +19,14 @@ import { createNotificationSchedulerRepository } from "../src/notification-sched
 import { createPreferenceRepository } from "../src/preference-repository";
 import { createProfileRepository } from "../src/profile-repository";
 import { createPushDeliveryRepository } from "../src/push-delivery-repository";
+import { createRecoveryMailRepository } from "../src/recovery-mail-repository";
+import { createVerificationMailRepository } from "../src/verification-mail-repository";
 import {
   AI_API_KEYS,
   AI_CIPHER,
+  AUTH_MAIL_SECRET,
   BUSY_DAY_TITLE,
+  HISTORY_ACTOR,
   LAST_MUTATIONS,
   type MigrationDataCase,
   migrationDataCases,
@@ -2460,6 +2464,201 @@ test(
       expect(await pushState(db, open)).toEqual(
         Object.fromEntries(open.map((id) => [id, states[id]])),
       );
+    }),
+  TIMEOUT_MS,
+);
+
+const HISTORY_JSONB = "0075_historial_reportes_en_jsonb.sql";
+const UNIFY_AUTH_MAIL = "0076_unir_correos_autenticacion.sql";
+const ACCOUNT_STATE = "0077_rol_y_eliminacion_en_usuarios.sql";
+const ACCOUNT_BLOCK = [
+  {
+    migration: HISTORY_JSONB,
+    previous: DROP_PUSH_QUEUE,
+    before: ["dominio.historial_reportes"],
+    structure: ["dominio.historial_reportes", "dominio.reportes", "autenticacion.usuarios"],
+    tables: 32,
+  },
+  {
+    migration: UNIFY_AUTH_MAIL,
+    previous: HISTORY_JSONB,
+    before: ["autenticacion.correos_recuperacion", "autenticacion.correos_verificacion"],
+    structure: ["autenticacion.correos_recuperacion", "autenticacion.correos_verificacion"],
+    tables: 31,
+  },
+  {
+    migration: ACCOUNT_STATE,
+    previous: UNIFY_AUTH_MAIL,
+    before: ["autenticacion.roles_usuario", "dominio.solicitudes_eliminacion"],
+    structure: [
+      "autenticacion.roles_usuario",
+      "dominio.solicitudes_eliminacion",
+      "autenticacion.usuarios",
+    ],
+    tables: 29,
+  },
+];
+
+for (const { migration, previous, before, structure, tables } of ACCOUNT_BLOCK) {
+  const number = migration.slice(0, 4);
+
+  test(
+    `la reversión de ${number} recupera estructura, permisos y datos, y quedan ${tables} tablas`,
+    () =>
+      withSeededBaseline(async (db) => {
+        await migrate(db, previous);
+        const state = async () => {
+          const shapes = [];
+          for (const table of structure) shapes.push(await tableStructure(db, table));
+          const all = await snapshot(db);
+          return {
+            shapes,
+            routines: await databaseRoutines(db),
+            rows: before.map((table) => sortRows(all[table]?.rows ?? [])),
+          };
+        };
+        const original = await state();
+        await migrate(db, migration);
+        expect((await columnsByTable(db)).size).toBe(tables);
+        await db.query(rollbackSql(migration));
+        expect(await state()).toEqual(original);
+        expect((await readAppliedMigrations(db)).has(migration)).toBe(false);
+        await migrate(db, migration);
+        expect((await columnsByTable(db)).size).toBe(tables);
+      }),
+    TIMEOUT_MS,
+  );
+
+  test(
+    `${number} espera a quien está borrando una cuenta sin interbloquearse`,
+    () =>
+      withSeededBaseline(async (db) => {
+        await migrate(db, previous);
+        // El orden de la aplicación: primero la cuenta y después lo que cae con ella.
+        const outcome = await migrateDuringWrite(
+          db,
+          migration,
+          (writer) =>
+            writer.query("update autenticacion.usuarios set nombre = nombre where id = $1", [
+              HISTORY_ACTOR,
+            ]),
+          (writer) =>
+            writer.query("delete from autenticacion.usuarios where id = $1", [HISTORY_ACTOR]),
+        );
+        expect(outcome).toBe("migrated");
+        const left = await db.query(`select 1 from autenticacion.usuarios where id = $1`, [
+          HISTORY_ACTOR,
+        ]);
+        expect(left.rowCount).toBe(0);
+      }),
+    TIMEOUT_MS,
+  );
+}
+
+test(
+  "0075 espera a quien respondía un reporte y conserva su entrada",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_PUSH_QUEUE);
+      const report = "c0000000-0000-4000-8000-000000000001";
+      const entry = "c1000000-0000-4000-8000-0000000000ee";
+      // El orden del código anterior: bloquea el reporte y después escribe su historial.
+      const outcome = await migrateDuringWrite(
+        db,
+        HISTORY_JSONB,
+        (writer) =>
+          writer.query("select 1 from dominio.reportes where id = $1 for update", [report]),
+        (writer) =>
+          writer.query(
+            `insert into dominio.historial_reportes (id, reporte_id, accion, registrado_en)
+             values ($1, $2, 'replied', clock_timestamp())`,
+            [entry, report],
+          ),
+      );
+      expect(outcome).toBe("migrated");
+      const kept = await db.query(
+        `select 1 from dominio.reportes where id = $1 and historial -> -1 ->> 'id' = $2`,
+        [report, entry],
+      );
+      expect(kept.rowCount).toBe(1);
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0076 espera al worker que marcaba un correo como enviado y no lo vuelve a enviar",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, HISTORY_JSONB);
+      const id = "a2000000-0000-4000-8000-0000000000f1";
+      const outcome = await migrateDuringWrite(db, UNIFY_AUTH_MAIL, (writer) =>
+        writer.query(
+          `update autenticacion.correos_recuperacion
+           set estado = 'done', contenido_cifrado = null, procesado_en = now() where id = $1`,
+          [id],
+        ),
+      );
+      expect(outcome).toBe("migrated");
+      const mail = await db.query(
+        `select estado as state, contenido_cifrado as payload
+         from autenticacion.correos_autenticacion where id = $1`,
+        [id],
+      );
+      expect(mail.rows).toEqual([{ state: "done", payload: null }]);
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "tras 0076 el worker entrega cada correo migrado con la clave de su tipo",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db);
+      // Quedan listos solo los pendientes cifrados de verdad.
+      await db.query(
+        `update autenticacion.correos_autenticacion set disponible_en =
+           case when id::text like '%0000f1' then now() - interval '1 second'
+             else '2099-01-01' end`,
+      );
+      await withApplicationPool(db, async (pool) => {
+        for (const [type, repository] of [
+          ["recovery", createRecoveryMailRepository(pool, AUTH_MAIL_SECRET)],
+          ["verification", createVerificationMailRepository(pool, AUTH_MAIL_SECRET)],
+        ] as const) {
+          const sent: string[] = [];
+          const deliver = async (_: string, link: string) => {
+            sent.push(link);
+          };
+          expect((await repository.processOne(deliver)).kind).toBe("delivered");
+          expect((await repository.processOne(deliver)).kind).toBe("empty");
+          expect(sent).toEqual([`https://example.test/${type}/pending`]);
+        }
+      });
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0077 espera a un cambio de rol y a una cancelación sin confirmar y no los pierde",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, UNIFY_AUTH_MAIL);
+      const outcome = await migrateDuringWrite(db, ACCOUNT_STATE, async (writer) => {
+        await writer.query(
+          "update autenticacion.roles_usuario set rol = 'admin', version = 8 where usuario_id = $1",
+          [HISTORY_ACTOR],
+        );
+        await writer.query("delete from dominio.solicitudes_eliminacion where usuario_id = $1", [
+          HISTORY_ACTOR,
+        ]);
+      });
+      expect(outcome).toBe("migrated");
+      const account = await db.query(
+        `select rol, rol_version as version, eliminacion_estado as deletion
+         from autenticacion.usuarios where id = $1`,
+        [HISTORY_ACTOR],
+      );
+      expect(account.rows).toEqual([{ rol: "admin", version: 8, deletion: null }]);
     }),
   TIMEOUT_MS,
 );

@@ -11,9 +11,9 @@ export type DeletionRequest = {
 };
 
 type StoredDeletionRequest = DeletionRequest & { policyHash: Buffer };
-const columns = `estado AS status, motivo_bloqueo AS "blockedReason",
-  solicitada_en AS "requestedAt",
-  ejecutar_en AS "executeAt"`;
+const columns = `eliminacion_estado AS status, eliminacion_motivo_bloqueo AS "blockedReason",
+  eliminacion_solicitada_en AS "requestedAt",
+  eliminacion_ejecutar_en AS "executeAt"`;
 
 function subjectHash(policy: DeletionPolicy, userId: string) {
   return createHmac("sha256", policy.auditKey).update(`account-deletion:${userId}`).digest();
@@ -25,6 +25,26 @@ function policyFingerprint(policy: DeletionPolicy) {
     .update(policy.auditKey)
     .update(`:${policy.graceDays}:${policy.auditRetentionDays}`)
     .digest();
+}
+
+/** Una solicitud bloqueada deja de estar pendiente; conserva sus fechas y su política. */
+async function block(client: PoolClient, userId: string, reason: "last_admin" | "policy_mismatch") {
+  await client.query(
+    `UPDATE autenticacion.usuarios
+     SET eliminacion_estado = 'blocked', eliminacion_motivo_bloqueo = $2 WHERE id = $1`,
+    [userId, reason],
+  );
+}
+
+/** Si la cuenta es la única de administración activa; se consulta con el bloqueo de roles. */
+async function isLastAdmin(client: PoolClient, userId: string) {
+  const result = await client.query<{ last: boolean }>(
+    `SELECT count(*) <= 1 AS last FROM autenticacion.usuarios
+     WHERE rol = 'admin' AND suspendido_en IS NULL
+     HAVING bool_or(id = $1)`,
+    [userId],
+  );
+  return result.rows[0]?.last ?? false;
 }
 
 async function audit(
@@ -51,7 +71,8 @@ export function createAccountDeletionRepository(
   return {
     async get(userId: string) {
       const result = await pool.query<DeletionRequest>(
-        `SELECT ${columns} FROM dominio.solicitudes_eliminacion WHERE usuario_id = $1`,
+        `SELECT ${columns} FROM autenticacion.usuarios
+         WHERE id = $1 AND eliminacion_estado IS NOT NULL`,
         [userId],
       );
       return result.rows[0] ?? null;
@@ -61,26 +82,13 @@ export function createAccountDeletionRepository(
       try {
         await client.query("BEGIN");
         await client.query("SELECT pg_advisory_xact_lock(hashtext('notesia-admin-roles'))");
-        const administrator = await client.query(
-          `SELECT 1 FROM autenticacion.roles_usuario r
-           JOIN autenticacion.usuarios u ON u.id = r.usuario_id
-           WHERE r.usuario_id = $1 AND r.rol = 'admin' AND u.suspendido_en IS NULL`,
-          [userId],
-        );
-        if (administrator.rowCount) {
-          const count = await client.query<{ total: number }>(
-            `SELECT count(*)::integer AS total FROM autenticacion.roles_usuario r
-             JOIN autenticacion.usuarios u ON u.id = r.usuario_id
-             WHERE r.rol = 'admin' AND u.suspendido_en IS NULL`,
-          );
-          if ((count.rows[0]?.total ?? 0) <= 1) {
-            await client.query("ROLLBACK");
-            return { kind: "last_admin" as const };
-          }
+        if (await isLastAdmin(client, userId)) {
+          await client.query("ROLLBACK");
+          return { kind: "last_admin" as const };
         }
         const current = await client.query<StoredDeletionRequest>(
-          `SELECT ${columns}, politica_hash AS "policyHash" FROM dominio.solicitudes_eliminacion
-           WHERE usuario_id = $1 FOR UPDATE`,
+          `SELECT ${columns}, eliminacion_politica_hash AS "policyHash" FROM autenticacion.usuarios
+           WHERE id = $1 FOR NO KEY UPDATE`,
           [userId],
         );
         if (current.rows[0]?.status === "pending") {
@@ -92,15 +100,14 @@ export function createAccountDeletionRepository(
           return { kind: "scheduled" as const, request: current.rows[0] };
         }
         const result = await client.query<DeletionRequest>(
-          `INSERT INTO dominio.solicitudes_eliminacion
-            (usuario_id, estado, politica_hash, solicitada_en, ejecutar_en)
-           VALUES ($1, 'pending', $4, $2, $2::timestamptz + $3::integer * interval '1 day')
-           ON CONFLICT (usuario_id) DO UPDATE SET estado = 'pending', motivo_bloqueo = NULL,
-             politica_hash = EXCLUDED.politica_hash,
-             solicitada_en = EXCLUDED.solicitada_en, ejecutar_en = EXCLUDED.ejecutar_en
-           RETURNING ${columns}`,
+          `UPDATE autenticacion.usuarios SET eliminacion_estado = 'pending',
+             eliminacion_motivo_bloqueo = NULL, eliminacion_politica_hash = $4,
+             eliminacion_solicitada_en = $2,
+             eliminacion_ejecutar_en = $2::timestamptz + $3::integer * interval '1 day'
+           WHERE id = $1 RETURNING ${columns}`,
           [userId, at, policy.graceDays, fingerprint],
         );
+        if (!result.rowCount) throw new Error("Account not found");
         await audit(client, policy, userId, "requested", at);
         await client.query("COMMIT");
         return { kind: "scheduled" as const, request: result.rows[0] as DeletionRequest };
@@ -116,7 +123,10 @@ export function createAccountDeletionRepository(
       try {
         await client.query("BEGIN");
         const deleted = await client.query(
-          `DELETE FROM dominio.solicitudes_eliminacion WHERE usuario_id = $1 RETURNING usuario_id`,
+          `UPDATE autenticacion.usuarios SET eliminacion_estado = NULL,
+             eliminacion_motivo_bloqueo = NULL, eliminacion_politica_hash = NULL,
+             eliminacion_solicitada_en = NULL, eliminacion_ejecutar_en = NULL
+           WHERE id = $1 AND eliminacion_estado IS NOT NULL`,
           [userId],
         );
         if (deleted.rowCount) await audit(client, policy, userId, "cancelled", at);
@@ -136,10 +146,11 @@ export function createAccountDeletionRepository(
         await client.query("BEGIN");
         await client.query("SELECT pg_advisory_xact_lock(hashtext('notesia-admin-roles'))");
         const due = await client.query<{ userId: string; policyHash: Buffer }>(
-          `SELECT usuario_id AS "userId", politica_hash AS "policyHash"
-           FROM dominio.solicitudes_eliminacion
-           WHERE estado = 'pending' AND ejecutar_en <= now()
-           ORDER BY ejecutar_en, usuario_id LIMIT 1 FOR UPDATE SKIP LOCKED`,
+          // Sin bloquear la clave: lo que solo referencia la cuenta no hace que se salte.
+          `SELECT id AS "userId", eliminacion_politica_hash AS "policyHash"
+           FROM autenticacion.usuarios
+           WHERE eliminacion_estado = 'pending' AND eliminacion_ejecutar_en <= now()
+           ORDER BY eliminacion_ejecutar_en, id LIMIT 1 FOR NO KEY UPDATE SKIP LOCKED`,
         );
         const userId = due.rows[0]?.userId;
         if (!userId) {
@@ -147,35 +158,14 @@ export function createAccountDeletionRepository(
           return "empty" as const;
         }
         if (!due.rows[0]?.policyHash.equals(fingerprint)) {
-          await client.query(
-            `UPDATE dominio.solicitudes_eliminacion
-             SET estado = 'blocked', motivo_bloqueo = 'policy_mismatch' WHERE usuario_id = $1`,
-            [userId],
-          );
+          await block(client, userId, "policy_mismatch");
           await client.query("COMMIT");
           return "blocked" as const;
         }
-        const admin = await client.query(
-          `SELECT 1 FROM autenticacion.roles_usuario r
-           JOIN autenticacion.usuarios u ON u.id = r.usuario_id
-           WHERE r.usuario_id = $1 AND r.rol = 'admin' AND u.suspendido_en IS NULL`,
-          [userId],
-        );
-        if (admin.rowCount) {
-          const count = await client.query<{ total: number }>(
-            `SELECT count(*)::integer AS total FROM autenticacion.roles_usuario r
-             JOIN autenticacion.usuarios u ON u.id = r.usuario_id
-             WHERE r.rol = 'admin' AND u.suspendido_en IS NULL`,
-          );
-          if ((count.rows[0]?.total ?? 0) <= 1) {
-            await client.query(
-              `UPDATE dominio.solicitudes_eliminacion
-               SET estado = 'blocked', motivo_bloqueo = 'last_admin' WHERE usuario_id = $1`,
-              [userId],
-            );
-            await client.query("COMMIT");
-            return "blocked" as const;
-          }
+        if (await isLastAdmin(client, userId)) {
+          await block(client, userId, "last_admin");
+          await client.query("COMMIT");
+          return "blocked" as const;
         }
         await revokeUserSecureSessions(client, authSecret, userId);
         await audit(client, policy, userId, "completed", new Date());

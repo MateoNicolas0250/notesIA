@@ -39,6 +39,8 @@ const columns = `r.id, r.usuario_id AS "userId", r.tipo AS type, r.titulo AS tit
 const adminColumns = `${columns}, u.correo AS "userEmail", u.nombre AS "userName",
   assignee.correo AS "assigneeEmail",
   to_char(r.creado_en AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "cursorCreatedAt"`;
+/** Fecha de una entrada del historial: UTC con microsegundos, como la exige la base. */
+const historyTime = `to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const adminJoins = `FROM dominio.reportes r
   JOIN autenticacion.usuarios u ON u.id = r.usuario_id
   LEFT JOIN autenticacion.usuarios assignee ON assignee.id = r.asignado_a`;
@@ -56,32 +58,28 @@ export function createReportRepository(pool: Pool) {
         context: ReportContext;
       },
     ) {
-      const client = await pool.connect();
-      try {
-        await client.query("BEGIN");
-        const inserted = await client.query<{ id: string }>(
-          `INSERT INTO dominio.reportes (id, usuario_id, tipo, titulo, descripcion, contexto)
-           VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING RETURNING id`,
-          [input.id, userId, input.type, input.title, input.description, input.context],
-        );
-        if (inserted.rowCount)
-          await client.query(
-            `INSERT INTO dominio.historial_reportes (id, reporte_id, actor_id, accion, registrado_en)
-             VALUES ($1,$2,$3,'created', clock_timestamp())`,
-            [crypto.randomUUID(), input.id, userId],
-          );
-        const row = await client.query<ReportRow>(
-          `SELECT ${columns} FROM dominio.reportes r WHERE r.id = $1 AND r.usuario_id = $2`,
-          [input.id, userId],
-        );
-        await client.query("COMMIT");
-        return row.rows[0] ?? null;
-      } catch (error) {
-        await client.query("ROLLBACK").catch(() => {});
-        throw error;
-      } finally {
-        client.release();
-      }
+      await pool.query(
+        `INSERT INTO dominio.reportes
+           (id, usuario_id, tipo, titulo, descripcion, contexto, historial)
+         VALUES ($1,$2,$3,$4,$5,$6, jsonb_build_array(jsonb_build_object(
+           'id', $7::uuid, 'action', 'created', 'actorId', $2::uuid, 'detail', '{}'::jsonb,
+           'recordedAt', ${historyTime})))
+         ON CONFLICT (id) DO NOTHING`,
+        [
+          input.id,
+          userId,
+          input.type,
+          input.title,
+          input.description,
+          input.context,
+          crypto.randomUUID(),
+        ],
+      );
+      const row = await pool.query<ReportRow>(
+        `SELECT ${columns} FROM dominio.reportes r WHERE r.id = $1 AND r.usuario_id = $2`,
+        [input.id, userId],
+      );
+      return row.rows[0] ?? null;
     },
     async listMine(userId: string) {
       const result = await pool.query<ReportRow>(
@@ -114,11 +112,13 @@ export function createReportRepository(pool: Pool) {
         detail: Record<string, unknown>;
         recordedAt: Date;
       }>(
-        `SELECT h.accion AS action, actor.correo AS "actorEmail", h.detalle AS detail,
-           h.registrado_en AS "recordedAt"
-         FROM dominio.historial_reportes h
-         LEFT JOIN autenticacion.usuarios actor ON actor.id = h.actor_id
-         WHERE h.reporte_id = $1 ORDER BY h.registrado_en, h.id`,
+        `SELECT h.entry ->> 'action' AS action, actor.correo AS "actorEmail",
+           h.entry -> 'detail' AS detail,
+           (h.entry ->> 'recordedAt')::timestamptz AS "recordedAt"
+         FROM dominio.reportes r
+         CROSS JOIN LATERAL jsonb_array_elements(r.historial) WITH ORDINALITY AS h(entry, place)
+         LEFT JOIN autenticacion.usuarios actor ON actor.id = (h.entry ->> 'actorId')::uuid
+         WHERE r.id = $1 ORDER BY h.place`,
         [id],
       );
       return { ...row, history: history.rows };
@@ -135,6 +135,11 @@ export function createReportRepository(pool: Pool) {
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
+        // La cuenta de quien actúa antes que el reporte, el mismo orden que al borrarla: el
+        // historial la necesita y en el orden contrario se interbloquearían.
+        await client.query("SELECT 1 FROM autenticacion.usuarios WHERE id = $1 FOR KEY SHARE", [
+          actorId,
+        ]);
         const found = await client.query<{
           userId: string;
           status: ReportStatus;
@@ -155,14 +160,6 @@ export function createReportRepository(pool: Pool) {
           await client.query("ROLLBACK");
           return { kind: "version_conflict" as const };
         }
-        const history = async (action: string, detail: Record<string, unknown>) =>
-          client.query(
-            // clock_timestamp: dentro de la transacción conserva el orden de los pasos.
-            `INSERT INTO dominio.historial_reportes
-               (id, reporte_id, actor_id, accion, detalle, registrado_en)
-             VALUES ($1,$2,$3,$4,$5, clock_timestamp())`,
-            [crypto.randomUUID(), id, actorId, action, detail],
-          );
         // Asignarse o responder un reporte nuevo lo pasa a "en revisión".
         const status =
           change.status ??
@@ -170,20 +167,30 @@ export function createReportRepository(pool: Pool) {
             ? "in_review"
             : current.status);
         const assignee = change.assignToMe ? actorId : current.assigneeId;
+        const history: Array<{ id: string; action: string; detail: Record<string, unknown> }> = [];
+        const record = (action: string, detail: Record<string, unknown>) =>
+          history.push({ id: crypto.randomUUID(), action, detail });
+        if (assignee !== current.assigneeId) record("assigned", {});
+        if (status !== current.status)
+          record("status_changed", { from: current.status, to: status });
+        if (change.reply) record("replied", { reply: change.reply });
+        // Las entradas nuevas se agregan al final: la base no admite reescribir las anteriores.
+        // La fila sigue bloqueada, así que dos personas a la vez no se pisan el historial.
         await client.query(
           `UPDATE dominio.reportes SET estado = $2, asignado_a = $3,
              respuesta = coalesce($4, respuesta),
              respondido_en = CASE WHEN $4::text IS NULL THEN respondido_en ELSE now() END,
              cerrado_en = CASE WHEN $2 IN ('resolved','closed')
                THEN coalesce(cerrado_en, now()) ELSE NULL END,
+             historial = historial || coalesce((
+               SELECT jsonb_agg(step.entry || jsonb_build_object(
+                 'actorId', $6::uuid, 'recordedAt', ${historyTime}) ORDER BY step.place)
+               FROM jsonb_array_elements($5::jsonb) WITH ORDINALITY AS step(entry, place)
+             ), '[]'::jsonb),
              version = version + 1, actualizado_en = now()
            WHERE id = $1`,
-          [id, status, assignee, change.reply ?? null],
+          [id, status, assignee, change.reply ?? null, JSON.stringify(history), actorId],
         );
-        if (assignee !== current.assigneeId) await history("assigned", {});
-        if (status !== current.status)
-          await history("status_changed", { from: current.status, to: status });
-        if (change.reply) await history("replied", { reply: change.reply });
         const notify =
           Boolean(change.reply) ||
           (status !== current.status && (status === "resolved" || status === "closed"));

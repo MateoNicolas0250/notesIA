@@ -180,6 +180,15 @@ afterAll(async () => {
   }
 });
 
+/** Rol de panel asignado directamente, como si lo hubiera hecho otro administrador. */
+async function grantRole(userId: string, role: "admin" | "support") {
+  await seed.query(
+    `UPDATE autenticacion.usuarios SET rol = $2, rol_version = 1, rol_asignado_en = now(),
+       rol_actualizado_en = now() WHERE id = $1`,
+    [userId, role],
+  );
+}
+
 async function register(email: string) {
   const result = await app.request("/v1/auth/sign-up/email", {
     method: "POST",
@@ -296,10 +305,7 @@ test("only an administrator can publish documents and each action is audited", a
   );
   const actorId = actor.rows[0]?.id;
   expect(actorId).toBeTruthy();
-  await seed.query(
-    "INSERT INTO autenticacion.roles_usuario (usuario_id, rol) VALUES ($1, 'admin')",
-    [actorId],
-  );
+  await grantRole(actorId as string, "admin");
   expect((await app.request("/v1/admin/privacy-documents")).status).toBe(401);
   expect(
     (await app.request("/v1/admin/privacy-documents", { headers: { cookie: studentCookie } }))
@@ -616,13 +622,14 @@ test("only an administrator can publish documents and each action is audited", a
     pushDevices: 0,
   });
   // A un administrador no se lo suspende: primero hay que quitarle el rol.
-  await seed.query(
-    "INSERT INTO autenticacion.roles_usuario (usuario_id, rol) VALUES ($1, 'admin')",
-    [targetId],
-  );
+  await grantRole(targetId as string, "admin");
   const adminTarget = await suspend(suspendPath, { ...suspendBody, version: 3 });
   expect(adminTarget.status).toBe(403);
-  await seed.query("DELETE FROM autenticacion.roles_usuario WHERE usuario_id = $1", [targetId]);
+  await seed.query(
+    `UPDATE autenticacion.usuarios SET rol = NULL, rol_version = 0, rol_asignado_en = NULL,
+       rol_actualizado_en = NULL WHERE id = $1`,
+    [targetId],
+  );
   expect(await storage.get(orphanSessionKey)).toBeNull();
   await expect(
     storage.set(
@@ -1117,9 +1124,9 @@ test("only an administrator can publish documents and each action is audited", a
     [exportPlanId, actorId],
   );
   await seed.query(
-    `INSERT INTO dominio.solicitudes_eliminacion
-       (usuario_id, politica_hash, solicitada_en, ejecutar_en)
-     VALUES ($1,$2,now(),now() + interval '1 day')`,
+    `UPDATE autenticacion.usuarios SET eliminacion_estado = 'pending',
+       eliminacion_politica_hash = $2, eliminacion_solicitada_en = now(),
+       eliminacion_ejecutar_en = now() + interval '1 day' WHERE id = $1`,
     [actorId, Buffer.alloc(32)],
   );
   const exportRequest = (cookie: string, password: string) =>
@@ -1389,16 +1396,16 @@ test("deletion request, cancellation and due purge isolate users and revoke sess
   expect(await wrongPolicy.request(idA as string)).toEqual({ kind: "policy_mismatch" });
 
   const adminUser = await seed.query<{ id: string }>(
-    `SELECT usuario_id AS id FROM autenticacion.roles_usuario WHERE rol = 'admin'`,
+    `SELECT id FROM autenticacion.usuarios WHERE rol = 'admin'`,
   );
   expect(adminUser.rows).toHaveLength(1);
   expect(await deletions.request(adminUser.rows[0]?.id as string)).toEqual({ kind: "last_admin" });
 
   // Move only this isolated test account's due date into the past.
   await seed.query(
-    `UPDATE dominio.solicitudes_eliminacion
-     SET solicitada_en = now() - interval '2 days', ejecutar_en = now() - interval '1 day'
-     WHERE usuario_id = $1`,
+    `UPDATE autenticacion.usuarios SET eliminacion_solicitada_en = now() - interval '2 days',
+       eliminacion_ejecutar_en = now() - interval '1 day'
+     WHERE id = $1`,
     [idA],
   );
   expect(await wrongPolicy.processDue()).toBe("blocked");
@@ -1408,9 +1415,9 @@ test("deletion request, cancellation and due purge isolate users and revoke sess
   });
   expect(await deletions.request(idA as string)).toMatchObject({ kind: "scheduled" });
   await seed.query(
-    `UPDATE dominio.solicitudes_eliminacion
-     SET solicitada_en = now() - interval '2 days', ejecutar_en = now() - interval '1 day'
-     WHERE usuario_id = $1`,
+    `UPDATE autenticacion.usuarios SET eliminacion_solicitada_en = now() - interval '2 days',
+       eliminacion_ejecutar_en = now() - interval '1 day'
+     WHERE id = $1`,
     [idA],
   );
   expect(await deletions.processDue()).toBe("completed");
@@ -1582,11 +1589,11 @@ test("staff accounts sign in to the admin panel but never to the mobile app", as
   const email = `staff-${crypto.randomUUID()}@example.test`;
   const password = "PrivacyIntegration2026!";
   await register(email);
-  await seed.query(
-    `INSERT INTO autenticacion.roles_usuario (usuario_id, rol)
-     SELECT id, 'support' FROM autenticacion.usuarios WHERE correo = $1`,
+  const staff = await seed.query<{ id: string }>(
+    "SELECT id FROM autenticacion.usuarios WHERE correo = $1",
     [email],
   );
+  await grantRole(staff.rows[0]?.id as string, "support");
   const signIn = (origin: string) =>
     app.request("/v1/auth/sign-in/email", {
       method: "POST",

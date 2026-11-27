@@ -63,7 +63,8 @@ test("purges only stale unverified student accounts", async () => {
   const verified = await insert("verified@example.test", true, "30 days");
   const staff = await insert("staff@example.test", false, "30 days");
   await seed.query(
-    "INSERT INTO autenticacion.roles_usuario (usuario_id, rol) VALUES ($1, 'admin')",
+    `UPDATE autenticacion.usuarios SET rol = 'admin', rol_version = 1, rol_asignado_en = now(),
+       rol_actualizado_en = now() WHERE id = $1`,
     [staff],
   );
 

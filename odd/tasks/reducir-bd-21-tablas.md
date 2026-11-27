@@ -1,6 +1,6 @@
 # Reducir la base de datos de 51 a 22 tablas
 Rama `feature/reducir-bd-21` · entrega `ask-on-risk`, todo se acumula en esta rama y pasa junto a `main` al final (L18) · pronóstico 11 000–16 000 líneas cambiadas · pruebas: `bun run test` y las de cada app.
-Estado: T0–T7 verificadas y guardadas (L15–L36); T8 y T9 juntas en curso.
+Estado: T0–T9 y T11 guardadas; 29 tablas. Siguen T12 y T13 (bloque 2), T10 y la revisión final única (L38).
 
 ## Specs
 - **S1** Motivo: «Me acaban de decir que toca hacer más pequeña la bd»; «dicen que hay demasiadas tablas, que está muy grande la bd».
@@ -31,13 +31,13 @@ Cada tarea incluye migración (desde 0067), traspaso, pruebas, contratos y docum
 - [x] **T4** Historial y tiempo registrado · 42 · S4, S6, S8 · alto · delegada (contexto largo) · commit `c6d06e6`
 - [x] **T5** `configuracion_ia` y sugerencias · 38 · S3, S4, S6, S8 · alto · delegada (contexto largo) · commit `1373809`
 - [x] **T6** Tres tablas de riesgo y trabajo sin asignar; resolver los 2 fallos previos (L16) · 35 · S4, S6, S8 · alto · delegada (contexto largo) · commit `c37bf39`
-- [x] **T7** Cola push y bandeja de salida · 33 · S4, S6, S8 · alto · delegada (contexto largo)
-- [ ] **T8** Historial de reportes en JSONB (sin UUID ni correos del personal hacia el estudiante) · 32 · S5 · medio
-- [ ] **T9** `correos_autenticacion` (`tipo` elige la clave de cifrado; sin DELETE) · 31 · S3 · medio
-- [ ] **T10** Documentos y consentimientos · 29 · S5 · alto · necesita los textos publicados
-- [ ] **T11** Rol y eliminación de cuenta en `usuarios` · 27 · S5, S6 · alto
-- [ ] **T12** Perfil y estado del planificador en `usuarios`; unir preferencias en `preferencias_usuario` · 23 · S3, S6, S8 · alto
-- [ ] **T13** Latido por HTTP, verificación final de 22 y barrido de documentación (L25) · 22 · S3, S5 · medio
+- [x] **T7** Cola push y bandeja de salida · 33 · S4, S6, S8 · alto · delegada (contexto largo) · commit `2172328`
+- [x] **T8** Historial de reportes en JSONB (sin UUID ni correos del personal hacia el estudiante) · 31 · S5 · medio · delegada, bloque 1 (L38) · commit PENDIENTE
+- [x] **T9** `correos_autenticacion` (`tipo` elige la clave de cifrado; sin DELETE) · 30 · S3 · medio · delegada, bloque 1 (L38) · commit PENDIENTE
+- [x] **T11** Rol y eliminación de cuenta en `usuarios` · 29 · S5, S6 · alto · delegada, bloque 1 (L38) · commit PENDIENTE
+- [ ] **T12** Perfil y estado del planificador en `usuarios`; unir preferencias en `preferencias_usuario` · 25 · S3, S6, S8 · alto
+- [ ] **T13** Latido por HTTP, verificación final de 22 y barrido de documentación (L25) · 24 · S3, S5 · medio
+- [ ] **T10** Documentos y consentimientos · 22 · S5 · alto · necesita los textos publicados · al final: falta autorizar los textos
 Orden obligatorio: T1 antes de T5 y T10; T2 antes de T4.
 
 ## Log
@@ -77,3 +77,9 @@ Orden obligatorio: T1 antes de T5 y T10; T2 antes de T4.
 - **L34** Verificador de T6 (unos 21 min): sin bloqueantes. Simulación de 4,4 días: solo cambian reabrir y desarchivar (ya no se adelanta el aviso); migrando a mitad, salida idéntica; concurrencia sin interbloqueos ni duplicados; reversión igual a 0072; las pruebas reparadas no quedan más débiles. **A1 para T7:** falta una prueba de que un plan nuevo dentro del enfriamiento no vuelve a avisar.
 - **L35** (2026-11-27) T7 (escritor, unos 25 min): `0074_quitar_cola_push_y_bandeja.sql`; quedan 33 tablas; A1 de L34 cubierto. Informa suite completa en verde (191/0, móvil 35/35, panel). Repetición de la sesión principal: datos 55/55; suite 190/1 por tiempo límite de 5 s en la prueba de verificación de correo (equipo cargado), que pasa sola con `--timeout 30000` (4,06 s); móvil 35/35 y panel (5 archivos) en verde. Traspaso a revisar: un envío hecho o descartado cierra el aviso aunque otro teléfono siguiera pendiente; **agotado más pendiente queda pendiente y reintenta también el teléfono agotado**; un teléfono registrado con el envío pendiente también lo recibe; un evento pendiente de más de 24 h crea aviso sin push. Salud cuenta un push por aviso y deja de contar agotados a los 30 días. Para T13: `ARCHITECTURE.md`, `README.md`, `rules/API.md`, `docs/OBSERVABILITY.md`, `docs/TEST_STRATEGY.md`, plantillas y `MODELO_ER.drawio`. Pendiente de vista: «Salud del sistema». Verificación independiente en curso.
 - **L36** Verificador de T7 (unos 8 min): sin bloqueantes. Sin envíos que antes no habrían salido, sin repetir a enviados o descartados ni duplicar con 8 workers; reversión sin reenviar terminados. **Avisar al usuario:** un teléfono agotado vuelve a recibir el aviso si otro seguía pendiente; si falla el guardado tras enviar, se reenvía a todos los teléfonos; un teléfono registrado durante la espera lo recibe. **Para T13:** pruebas para el límite de 30 días del teléfono al traspasar y para `envio_intentos` en `save`. Antes de producción: publicar juntos API, worker y panel.
+- **L37** (2026-11-27 04:11) El escritor de T8 y T9 aparece detenido (por el usuario o la aplicación). Quedan sin guardar solo pruebas a medio escribir (6 archivos, uno nuevo `modules/reports/reports.integration.test.ts`); no hay migraciones 0075 ni 0076 ni procesos activos. No relanzar sin que el usuario lo pida. El usuario preguntó «Cuánto te falta?». Sigue sin respuesta la autorización de los textos legales (T10).
+- **L38** (2026-11-27) «rapido»: modo rápido elegido por el usuario. Lo que falta va en 2 o 3 bloques, cada uno con prueba de datos y pruebas normales, sin verificador por parte ni simulaciones largas salvo duda; **una sola revisión independiente al final** (datos, inicio de sesión y permisos). Bloque 1: T8, T9 y T11. No indicó A ni B: leer los textos legales de producción (T10) **no está autorizado** todavía.
+- **L39** Bloque 1 (T8, T9, T11; escritor, unos 22 min): `0075`–`0077`; quedan 29 tablas. Cuentas por tarea en orden real: T8 31, T9 30, T11 29; luego T12 25, T13 24, T10 22. La sesión principal comprobó alcance, menciones a tablas retiradas y repitió datos 65/65, backend 201/0, móvil 35/35 y panel. Un solo commit para el bloque; para revertir: 0077, 0076, 0075 y desplegar `2172328`.
+  **Para la revisión final (limitarla a los commits posteriores a `2172328`):** la eliminación vencida usa `SKIP LOCKED` sobre la cuenta y un cambio sin confirmar puede aplazarla un ciclo; la anonimización es `SECURITY DEFINER` (revisar excepción del disparador y orden de bloqueos); al crear un reporte la aplicación aún puede insertar un historial inicial arbitrario válido; el índice GIN cubre todo el historial; la protección de rol y eliminación depende de que Better Auth 1.7.5 ignore campos no declarados (rutas de segundo factor sin probar); sin comparación directa con la base anterior ni prueba confirmada de la exclusión del personal en anuncios; `notesia_app` ya no puede borrar reportes.
+  **Huecos de pruebas conocidos y aplazados por el modo rápido:** semilla de filas ajustadas (L28), uso de IA desactivado y sin precios (L32), límite de 30 días del teléfono y `envio_intentos` (L36).
+

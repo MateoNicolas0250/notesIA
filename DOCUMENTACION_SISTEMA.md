@@ -589,14 +589,14 @@ Las rutas de auth, admin, IA, consentimiento, exportación y eliminación tienen
 
 | Grupo | Tablas representativas |
 |---|---|
-| Auth | `usuarios`, `cuentas`, `almacen_seguro`, `segundos_factores`, `roles_usuario`, correos cifrados de verificación/recuperación |
+| Auth | `usuarios` (incluye el rol del panel y la solicitud de eliminación), `cuentas`, `almacen_seguro`, `segundos_factores`, `correos_autenticacion` (correos cifrados de verificación y recuperación) |
 | Perfil | `perfiles_usuario`, `preferencias_usuario`, `preferencias_avisos` |
 | Trabajo | `actividades`, `subtareas` |
 | Horario | `eventos_calendario`, `reglas_disponibilidad` |
 | Planificación | `revisiones_planificacion`, `planes`, `bloques_plan`, `planificacion_automatica` |
 | IA | `configuracion_ia`, `uso_ia`, `sesiones_asistente` |
 | Avisos | `notificaciones` (incluye el estado del envío push), `dispositivos_push`, `anuncios` |
-| Privacidad/soporte | `documentos_privacidad`, `consentimientos`, `solicitudes_eliminacion`, `reportes`, `historial_reportes` |
+| Privacidad/soporte | `documentos_privacidad`, `consentimientos`, `reportes` (con su historial de solo adición) |
 | Operación | `claves_idempotencia`, `auditoria`, `latido_procesos`, `configuracion_sistema` |
 
 ### 14.3 Restricciones destacadas
@@ -612,7 +612,7 @@ Las rutas de auth, admin, IA, consentimiento, exportación y eliminación tienen
 - actividad, evento, regla y perfil con versión positiva;
 - credenciales, push y tokens cifrados antes de persistir.
 
-Las 74 migraciones de `packages/db/migrations` son la fuente de verdad evolutiva. `database/schema.sql` es un DDL histórico incompleto y no representa por sí solo el estado actual.
+Las 77 migraciones de `packages/db/migrations` son la fuente de verdad evolutiva. `database/schema.sql` es un DDL histórico incompleto y no representa por sí solo el estado actual.
 
 ## 15. Offline y sincronización móvil
 

@@ -80,7 +80,16 @@ guardar prompts ni respuestas. `AI_ENCRYPTION_KEY` debe contener 32 bytes aleato
 en base64 para configurar proveedores; se conserva fuera del repositorio y se respalda
 junto con la base, porque perderla impide descifrar las claves ya configuradas.
 `0024` añade versión a roles y exige reautenticación en las mutaciones de rol y
-configuración de IA. El primer administrador se provisiona fuera de la API.
+configuración de IA. El primer administrador se provisiona fuera de la API: desde la
+migración 0077 el rol son columnas de la cuenta, y se asigna como dueño de la base con
+`update autenticacion.usuarios set rol = 'admin', rol_version = 1,
+rol_asignado_en = now(), rol_actualizado_en = now() where correo = '...';`.
+`0075` guarda el historial de cada reporte en el propio reporte (solo admite entradas
+nuevas), `0076` une los correos de recuperación y verificación en
+`correos_autenticacion` y `0077` pasa el rol y la solicitud de eliminación a la cuenta.
+Las tres se aplican con la API y el worker detenidos, conservan todos los datos y tienen
+reversión en `packages/db/rollback`, que se ejecuta de la más nueva a la más antigua con
+el código anterior desplegado.
 `0025` añade preferencias versionadas de avisos y notificaciones internas de plazo,
 bloque y riesgo. El worker comprueba anticipación, estado activo, zona horaria,
 horas silenciosas y enfriamiento; los avisos de plazo y bloque tienen índices
