@@ -13,12 +13,12 @@ se conecta directamente a la base.
 - `database/schema.sql` sigue siendo una referencia; la primera migración ejecutable
   es `packages/db/migrations/0001_auth.sql`.
 - Nombres de esquemas, tablas y columnas en español. Better Auth se configura con
-  `modelName`/`fields` para usar `autenticacion.usuarios`, `autenticacion.cuentas`,
-  `autenticacion.verificaciones` y `autenticacion.almacen_seguro`. Las sesiones se
-  guardan cifradas y con clave HMAC; no se crea tabla de sesiones.
+  `modelName`/`fields` para usar `autenticacion.usuarios`, `autenticacion.cuentas` y
+  `autenticacion.almacen_seguro`. Las sesiones y las verificaciones se guardan
+  cifradas y con clave HMAC; no se crean tablas para ellas.
 - La base local persistente es `notesia_dev`. Las pruebas de integración corren contra
-  ella y limpian los usuarios de prueba que crean. La prueba de migración desde cero
-  crea y elimina una base local aislada; no sustituye `notesia_dev`.
+  ella y limpian los usuarios de prueba que crean. Las pruebas de migración (desde
+  cero y con datos) crean y eliminan bases locales aisladas; no sustituyen `notesia_dev`.
 
 La creación de la base y del rol fue manual para este equipo. En otro equipo, crear una
 base dedicada y un rol con permiso de conexión; después completar `.env` con esos datos.
@@ -50,6 +50,7 @@ transacción, verifica el hash de cada archivo y registra lo aplicado en
 ```bash
 bun run db:migrate:local
 bun run db:test:migrations:local
+bun run db:test:migration-data:local
 bun run db:test:restore:local
 bun run test:performance:local
 ```
@@ -153,6 +154,14 @@ existentes; no se exponen en la aplicación ni se procesan desde el worker.
 El worker purga por lotes las sesiones y los contadores caducados del almacén
 seguro, además de las claves de idempotencia vencidas. Una prueba de integración
 verifica que conserva las filas aún vigentes.
+`0067` retira `autenticacion.verificaciones`, que Better Auth no usa. Si hay filas
+sin caducar, falla sin cambiar nada; las caducadas se descartan. Su rollback manual
+recrea la tabla vacía con su índice y permisos.
+
+`db:test:migration-data:local` crea una base temporal hasta `0066`, la llena con las
+filas sintéticas de `packages/db/scripts/migration-data-seed.sql`, aplica lo pendiente
+y comprueba que lo que se queda no cambia. Cada migración posterior que retire o
+transforme datos añade su caso en `packages/db/scripts/migration-data-cases.ts`.
 
 ## Ejecutar
 

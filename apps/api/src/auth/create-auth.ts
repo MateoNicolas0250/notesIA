@@ -151,17 +151,11 @@ export function createAuth(options: AuthOptions) {
         updatedAt: "actualizado_en",
       },
     },
+    // Las verificaciones viven solo en el almacenamiento secundario cifrado: no tienen tabla
+    // (migración 0067), así que no activar storeInDatabase.
     verification: {
-      modelName: "verificaciones",
       storeIdentifier: "hashed",
       storeInDatabase: false,
-      fields: {
-        identifier: "identificador",
-        value: "valor",
-        expiresAt: "expira_en",
-        createdAt: "creado_en",
-        updatedAt: "actualizado_en",
-      },
     },
     secondaryStorage: createSecureStorage(pool, options.secret, {
       requireVerifiedEmail: requireEmailVerification,

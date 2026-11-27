@@ -29,7 +29,7 @@ El DDL de referencia se encuentra en `database/schema.sql`.
 | `perfiles_usuario` | Fuente de verdad del nombre visible, avatar, idioma y zona. |
 | `preferencias_usuario` | Jornada, sesiones, notificaciones e IA. |
 
-> Better Auth genera sus propias tablas. Sus nombres se renombran vía configuración (`modelName`/`fields`) a `autenticacion.usuarios`, `autenticacion.cuentas`, `autenticacion.verificaciones` y `autenticacion.almacen_seguro`, sustituyendo las tablas de autenticación de referencia y manteniendo `usuarios.id` como frontera del dominio o adaptando las FK mediante ADR.
+> Better Auth genera sus propias tablas. Sus nombres se renombran vía configuración (`modelName`/`fields`) a `autenticacion.usuarios`, `autenticacion.cuentas` y `autenticacion.almacen_seguro`, sustituyendo las tablas de autenticación de referencia y manteniendo `usuarios.id` como frontera del dominio o adaptando las FK mediante ADR. No hay tabla de verificaciones: se guardan cifradas en `almacen_seguro` (la migración 0067 retiró `autenticacion.verificaciones`).
 
 ### Académico
 
@@ -275,6 +275,7 @@ RLS puede añadirse como defensa en profundidad mediante ADR, pero no sustituye 
 - no editar migraciones compartidas;
 - expandir → migrar → contraer;
 - índices grandes de forma concurrente cuando aplique;
-- probar con DB limpia y datos realistas;
+- probar con DB limpia (`db:test:migrations:local`) y con datos
+  (`db:test:migration-data:local`);
 - documentar rollback lógico;
 - actualizar este documento y el DDL de referencia.

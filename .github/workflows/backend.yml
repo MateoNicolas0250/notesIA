@@ -49,6 +49,7 @@ jobs:
           comment on database notesia_dev is :'marker';
           SQL
       - run: bun run db:test:migrations:local
+      - run: bun run db:test:migration-data:local
       - run: bun run db:migrate:local
       - run: bun run db:test:restore:local
       - run: bun run contracts:check

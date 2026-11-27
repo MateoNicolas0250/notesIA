@@ -19,6 +19,7 @@
     "db:migrate:local": "bun packages/db/scripts/migrate-local.ts notesia_dev",
     "db:migrate:remote": "bun packages/db/scripts/migrate-remote.ts",
     "db:test:migrations:local": "bun packages/db/scripts/test-migrations-local.ts",
+    "db:test:migration-data:local": "bun test ./packages/db/scripts/migration-data.test.ts",
     "db:backup:local": "bun packages/db/scripts/backup-local.ts",
     "db:test:restore:local": "bun packages/db/scripts/test-restore-local.ts",
     "test:performance:local": "bun apps/api/scripts/performance-local.ts",

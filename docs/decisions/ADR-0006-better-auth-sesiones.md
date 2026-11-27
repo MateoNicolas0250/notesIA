@@ -18,7 +18,8 @@ valores, incluida la lista de sesiones activas, se cifran con AES-256-GCM. El
 almacenamiento incluye incremento atómico para el límite de frecuencia. No se crea la
 tabla estándar `auth.session`; Better Auth consulta el almacenamiento secundario.
 Los identificadores de verificación se guardan con hash y sus valores cifrados en
-ese almacenamiento, sin duplicarlos en la tabla de verificaciones.
+ese almacenamiento. No existe tabla de verificaciones: como no se usaba, la migración
+0067 la retiró y se detiene si encuentra filas sin caducar.
 Las contraseñas se procesan con Argon2id y el cliente React Native conserva la cookie
 en Android Keystore/iOS Keychain mediante react-native-keychain.
 

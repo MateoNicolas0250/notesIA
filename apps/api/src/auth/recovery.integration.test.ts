@@ -94,13 +94,12 @@ test("recovery queues encrypted mail, hides account existence, consumes token an
   const token = new URL(deliveredUrl).searchParams.get("token");
   expect(token).toBeTruthy();
   expect(stored.rows[0]?.encrypted.includes(Buffer.from(token ?? ""))).toBe(false);
+  // El token vive solo en el almacenamiento secundario: no existe tabla de verificaciones y
+  // el restablecimiento posterior funciona sin ella.
   expect(
-    (
-      await created.pool.query(
-        "SELECT count(*)::integer AS count FROM autenticacion.verificaciones",
-      )
-    ).rows[0]?.count,
-  ).toBe(0);
+    (await created.pool.query("SELECT to_regclass('autenticacion.verificaciones')::text AS name"))
+      .rows[0]?.name,
+  ).toBeNull();
   const finalMail = await created.pool.query<{ state: string; payload: Buffer | null }>(
     `SELECT estado AS state, contenido_cifrado AS payload
      FROM autenticacion.correos_recuperacion m
