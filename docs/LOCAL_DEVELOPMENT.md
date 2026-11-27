@@ -61,7 +61,7 @@ tablas y elimina el archivo y la base de prueba. Para crear un respaldo duradero
 guardar `BACKUP_ENCRYPTION_KEY` de 32 bytes en base64 fuera del repositorio y usar
 `bun run db:backup:local /ruta/segura/notesia.enc`. El archivo se crea con modo
 `0600`; el volcado nunca se escribe en claro. Solo acepta la base local verificada.
-`test:performance:local` mide por HTTP el p95 de lista, creación idempotente y
+`test:performance:local` mide por HTTP el p95 de lista, creación de actividades y
 preview con una carga sintética y limpia su usuario al terminar. La metodología
 y el último resultado están en `docs/PERFORMANCE_LOCAL.md`.
 
@@ -71,7 +71,7 @@ columnas, índices, restricciones y trigger al español sin tocar datos. `0009` 
 añaden disponibilidad, planes, tiempo real, progreso, preferencias, periodos,
 claves de idempotencia, outbox, avisos internos y revisión
 transaccional de sus fuentes (`0071` retiró el tiempo real y el historial de
-actividades). El rol
+actividades; `0081`, las claves de idempotencia). El rol
 `notesia_app` solo tiene uso de los esquemas y operaciones sobre sus tablas. Desde `0078`
 el perfil son columnas de la cuenta; un trigger crea sus preferencias en la misma
 transacción que el usuario Better Auth.
@@ -92,7 +92,11 @@ preferencias de avisos en `preferencias_usuario` (25 tablas); desde ella solo la
 horaria del perfil hace replanificar. `0079` retira el latido del worker (24 tablas) e
 impide a la aplicación cambiar `clave`, `tipo` o `id` de la configuración de IA. `0080` pasa
 los textos legales al código y la última decisión sobre cada uno a la cuenta (22 tablas;
-ver «Textos legales (0080)»). Los
+ver «Textos legales (0080)»). `0081` retira `claves_idempotencia` (21 tablas): solo guardaba
+respuestas de 24 horas y no se copia. Se aplica con la API y el worker detenidos; si hay una
+clave sin vencer con una petición en curso o creada en los últimos 5 minutos, falla con
+`0081 refused` sin cambiar nada (detener la API anterior y reintentar). Su reversión recupera
+la tabla vacía. Los
 ejecutores abren siempre la transacción en `read committed`.
 Las cinco se aplican con la API y el worker detenidos, conservan todos los datos y tienen
 reversión en `packages/db/rollback`, que se ejecuta de la más nueva a la más antigua con
@@ -108,7 +112,7 @@ forma parte del despliegue elegido: el cliente no registra dispositivos, la API 
 acepta tokens y el worker no carga un proveedor externo.
 `0027` añade arrendamientos renovables a las claves de idempotencia. Un intento
 abandonado se puede reclamar después de dos minutos; el propietario anterior no
-puede completar la respuesta cuando pierde el arrendamiento.
+puede completar la respuesta cuando pierde el arrendamiento. `0081` retiró este mecanismo.
 `0028` añade solicitud, cancelación, purga y auditoría de eliminación de cuenta.
 La migración no borra cuentas existentes; las rutas y el worker quedan inactivos
 hasta configurar la política aprobada en ambas aplicaciones.
@@ -154,8 +158,7 @@ del historial, retirado en `0071`, y no transformó datos.
 Las tablas se conservan para que la migración sea compatible con instalaciones
 existentes; no se exponen en la aplicación ni se procesan desde el worker.
 El worker purga por lotes las sesiones y los contadores caducados del almacén
-seguro, además de las claves de idempotencia vencidas. Una prueba de integración
-verifica que conserva las filas aún vigentes.
+seguro. Una prueba de integración verifica que conserva las filas aún vigentes.
 `0067` retira `autenticacion.verificaciones`, que Better Auth no usa. Si hay filas
 sin caducar, falla sin cambiar nada; las caducadas se descartan. Su rollback manual
 recrea la tabla vacía con su índice y permisos.
@@ -720,27 +723,14 @@ plist y referencias del proyecto, pero no se declara un build iOS aprobado.
   `pushNotificationsEnabled` para clientes anteriores, siempre desactivado en la
   configuración actual. Los avisos y la preferencia se guardan en PostgreSQL.
 
-## Idempotencia de mutaciones
+## Reintentos de mutaciones
 
-Las rutas privadas de mutación admitidas aceptan `Idempotency-Key` como UUID. El servidor
-guarda durante 24 horas la respuesta JSON de la primera solicitud y la devuelve
-en reintentos con el mismo usuario, método, ruta y cuerpo. Reutilizar la clave con
-otra solicitud devuelve `409`. Las rutas de autenticación, IA,
-administración, consentimientos, exportación y solicitud de eliminación quedan
-fuera de este mecanismo. En administración se vuelven a comprobar rol, MFA,
-origen y reautenticación en cada intento, aunque se envíe la misma clave.
-Las respuestas `204` exitosas también se guardan y se reproducen sin cuerpo; esto
-permite repetir, por ejemplo, la eliminación de una actividad tras perder la
-respuesta de red.
-El repositorio expone purga de claves vencidas para el worker operativo.
-En las rutas cubiertas por `Idempotency-Key`, los repositorios de la API y el
-registro de la respuesta comparten una transacción PostgreSQL. Las transacciones
-internas de los repositorios usan savepoints. Si falla el registro de la respuesta,
-también se revierte la mutación; si la transacción se confirmó pero se perdió la
-respuesta HTTP, el reintento la recupera. Si el proceso cae antes de confirmar,
-la clave queda pendiente hasta que venza su arrendamiento de dos minutos y el
-reintento puede ejecutar la mutación de nuevo. Las rutas excluidas y las peticiones
-sin clave conservan sus propias reglas de reintento y versión.
+La API no guarda respuestas para repetirlas: una cabecera `Idempotency-Key` se ignora y la
+solicitud se atiende igual que sin ella (desde `0081`). Las creaciones de actividades,
+subtareas, horas ocupadas, reglas de disponibilidad, reportes y avisos del panel llevan un
+`id` generado por el cliente, que es la clave primaria: repetirlas no crea otra fila (la
+respuesta de cada una está en `DOCUMENTACION_SISTEMA.md`, apartado 13.3). Los cambios usan sus
+propias reglas de versión y de `mutationId`.
 
 Los cursores de avisos, registros de tiempo, historial de planes y listas
 administrativas conservan los microsegundos de PostgreSQL. El JSON de los recursos

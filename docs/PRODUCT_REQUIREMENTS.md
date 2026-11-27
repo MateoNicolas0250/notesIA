@@ -113,7 +113,7 @@
 | RNF-04 | Toda ruta privada tiene prueba de no-auth y acceso cruzado. |
 | RNF-05 | Instantes en UTC y presentación en zona IANA. |
 | RNF-06 | Funciones manuales disponibles sin IA. |
-| RNF-07 | Mutaciones reintentables idempotentes. |
+| RNF-07 | Repetir una creación reintentada no duplica filas. |
 | RNF-08 | Backup y restauración probados antes de producción. |
 | RNF-09 | Flujos críticos revisados con accesibilidad. |
 | RNF-10 | Pérdida de red no elimina una mutación aceptada localmente. |

@@ -610,34 +610,9 @@ for (const item of [...entries, ...delegatedEntries]) {
     ].includes(item.path)
       ? { security: [] }
       : {}),
-    ...(params.length ||
-    queries[path] ||
-    (item.method !== "GET" &&
-      !item.path.startsWith("/v1/auth/") &&
-      !item.path.startsWith("/v1/admin/") &&
-      !item.path.startsWith("/v1/ai/") &&
-      !item.path.startsWith("/v1/me/consents") &&
-      !["/v1/me/export", "/v1/me/deletion-request"].includes(item.path))
+    ...(params.length || (item.method === "GET" && queries[path])
       ? {
-          parameters: [
-            ...params,
-            ...(item.method === "GET" ? (queries[path] ?? []) : []),
-            ...(item.method !== "GET" &&
-            !item.path.startsWith("/v1/auth/") &&
-            !item.path.startsWith("/v1/admin/") &&
-            !item.path.startsWith("/v1/ai/") &&
-            !item.path.startsWith("/v1/me/consents") &&
-            !["/v1/me/export", "/v1/me/deletion-request"].includes(item.path)
-              ? [
-                  {
-                    in: "header",
-                    name: "Idempotency-Key",
-                    required: false,
-                    schema: { type: "string", format: "uuid" },
-                  },
-                ]
-              : []),
-          ],
+          parameters: [...params, ...(item.method === "GET" ? (queries[path] ?? []) : [])],
         }
       : {}),
     ...(item.request

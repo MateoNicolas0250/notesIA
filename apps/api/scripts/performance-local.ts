@@ -177,11 +177,7 @@ try {
     fetch(`${baseUrl}/v1/activities`, {
       method: "POST",
       signal: AbortSignal.timeout(10000),
-      headers: {
-        cookie: cookie as string,
-        "content-type": "application/json",
-        "Idempotency-Key": crypto.randomUUID(),
-      },
+      headers: { cookie: cookie as string, "content-type": "application/json" },
       body: JSON.stringify({
         id: crypto.randomUUID(),
         kind: "personal",
@@ -208,7 +204,7 @@ try {
   await runLoad("warmup-list", 20, 5, list);
   const listResult = await runLoad("activity-list", 200, 10, list);
   await runLoad("warmup-create", 10, 5, create);
-  const createResult = await runLoad("activity-create-idempotent", 200, 10, create);
+  const createResult = await runLoad("activity-create", 200, 10, create);
   await runLoad("warmup-preview", 3, 2, preview);
   const previewResult = await runLoad("weekly-preview", 50, 5, preview);
   console.log(

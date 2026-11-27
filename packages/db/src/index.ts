@@ -45,7 +45,6 @@ export {
   type CalendarEventRepository,
   createCalendarEventRepository,
 } from "./calendar-event-repository";
-export { createIdempotencyRepository, type IdempotencyRepository } from "./idempotency-repository";
 export {
   assertApprovedLocalDatabase,
   type DatabaseTargetIdentity,
@@ -99,7 +98,6 @@ export type {
   ReportType,
 } from "./report-repository";
 export { createReportRepository } from "./report-repository";
-export { createRequestTransactionPool } from "./request-transaction";
 export { createSubtaskRepository, type SubtaskRepository } from "./subtask-repository";
 export { createTracedPool } from "./traced-pool";
 export { purgeUnverifiedAccounts, UNVERIFIED_ACCOUNT_HOURS } from "./unverified-accounts";

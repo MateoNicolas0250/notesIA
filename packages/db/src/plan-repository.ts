@@ -47,7 +47,7 @@ const headerColumns = `id, estado AS status, version, version_algoritmo AS "algo
 /**
  * La revisión vive en la fila de la cuenta y sirve de bloqueo: quien cambie algo que la haga
  * avanzar espera a que termine el plan. NO KEY UPDATE no detiene a quien solo referencia la
- * cuenta (avisos, borradores, claves de idempotencia).
+ * cuenta (avisos, borradores).
  */
 const lockRevision = `select revision_planificacion::text as revision
   from autenticacion.usuarios where id = $1 for no key update`;

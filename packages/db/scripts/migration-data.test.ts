@@ -2934,7 +2934,7 @@ test(
 const LEGAL_IN_CODE = "0080_textos_legales_en_codigo.sql";
 const LEGAL_TABLES = ["dominio.documentos_privacidad", "dominio.consentimientos"];
 
-/** Las 22 tablas con las que queda el sistema. */
+/** Las 21 tablas con las que queda el sistema. */
 const FINAL_TABLES = [
   "autenticacion.almacen_seguro",
   "autenticacion.correos_autenticacion",
@@ -2945,7 +2945,6 @@ const FINAL_TABLES = [
   "dominio.anuncios",
   "dominio.auditoria",
   "dominio.bloques_plan",
-  "dominio.claves_idempotencia",
   "dominio.configuracion_ia",
   "dominio.dispositivos_push",
   "dominio.eventos_calendario",
@@ -2961,7 +2960,7 @@ const FINAL_TABLES = [
 ];
 
 test(
-  "quedan exactamente las 22 tablas acordadas",
+  "quedan exactamente las 21 tablas acordadas",
   () =>
     withSeededBaseline(async (db) => {
       await migrate(db);
@@ -3197,6 +3196,108 @@ test(
               ),
           }).toEqual({ assignment, code: "23514" });
       });
+    }),
+  TIMEOUT_MS,
+);
+
+const DROP_IDEMPOTENCY = "0081_quitar_claves_idempotencia.sql";
+const REFUSAL_0081 =
+  "0081 refused: dominio.claves_idempotencia has live or recent keys; stop the previous API and retry";
+
+/** Una clave como la que escribía la API anterior, con la antigüedad y el estado indicados. */
+function insertKey(
+  client: Client,
+  options: { created: string; expires: string; leasedUntil?: string },
+) {
+  return client.query(
+    `insert into dominio.claves_idempotencia
+       (usuario_id, clave, metodo, ruta, hash_peticion, estado_respuesta, cuerpo_respuesta,
+        propietario_arrendamiento, arrendado_hasta, creada_en, expira_en)
+     values ($1, gen_random_uuid(), 'POST', '/v1/activities', repeat('a', 64),
+       case when $4::text is null then 201 end,
+       case when $4::text is null then '{}'::jsonb end,
+       case when $4::text is not null then gen_random_uuid() end,
+       now() + $4::interval, now() + $2::interval, now() + $3::interval)`,
+    [SEEDED_USER, options.created, options.expires, options.leasedUntil ?? null],
+  );
+}
+
+const LIVE_KEYS = {
+  "una respuesta recién guardada": { created: "-1 minute", expires: "23 hours" },
+  "una petición en curso": { created: "-1 hour", expires: "23 hours", leasedUntil: "1 minute" },
+};
+
+for (const [name, key] of Object.entries(LIVE_KEYS))
+  test(
+    `0081 se niega ante ${name} y no cambia nada`,
+    () =>
+      withSeededBaseline(async (db) => {
+        await migrate(db, LEGAL_IN_CODE);
+        await insertKey(db, key);
+        const before = await snapshot(db);
+        await expect(migrate(db, DROP_IDEMPOTENCY)).rejects.toThrow(REFUSAL_0081);
+        expect(await snapshot(db)).toEqual(before);
+        expect((await readAppliedMigrations(db)).has(DROP_IDEMPOTENCY)).toBe(false);
+      }),
+    TIMEOUT_MS,
+  );
+
+test(
+  "0081 retira las claves vencidas, antiguas o abandonadas",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, LEGAL_IN_CODE);
+      await insertKey(db, { created: "-1 minute", expires: "-1 second" });
+      await insertKey(db, { created: "-6 minutes", expires: "23 hours" });
+      await insertKey(db, { created: "-1 hour", expires: "23 hours", leasedUntil: "-1 second" });
+      const routines = await databaseRoutines(db);
+      await migrate(db, DROP_IDEMPOTENCY);
+      expect((await columnsByTable(db)).has("dominio.claves_idempotencia")).toBe(false);
+      expect((await columnsByTable(db)).size).toBe(21);
+      expect(await databaseRoutines(db)).toEqual(routines);
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0081 espera a quien esté guardando una clave y se niega al verla",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, LEGAL_IN_CODE);
+      const outcome = await migrateDuringWrite(db, DROP_IDEMPOTENCY, (writer) =>
+        insertKey(writer, { created: "0 seconds", expires: "24 hours" }),
+      );
+      expect(outcome).toBe(REFUSAL_0081);
+      expect((await columnsByTable(db)).has("dominio.claves_idempotencia")).toBe(true);
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "la reversión de 0081 recupera la tabla vacía con sus índices y permisos, y vuelve a aplicarse",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, LEGAL_IN_CODE);
+      const state = async () => ({
+        structure: await tableStructure(db, "dominio.claves_idempotencia"),
+        privileges: (
+          await db.query(
+            `select grantee, privilege_type from information_schema.role_table_grants
+             where table_schema = 'dominio' and table_name = 'claves_idempotencia'
+             order by 1, 2`,
+          )
+        ).rows,
+      });
+      const original = await state();
+      await migrate(db, DROP_IDEMPOTENCY);
+      await db.query(rollbackSql(DROP_IDEMPOTENCY));
+      expect(await state()).toEqual(original);
+      expect(
+        (await db.query("select count(*)::integer as count from dominio.claves_idempotencia")).rows,
+      ).toEqual([{ count: 0 }]);
+      expect((await readAppliedMigrations(db)).has(DROP_IDEMPOTENCY)).toBe(false);
+      await migrate(db, DROP_IDEMPOTENCY);
+      expect((await columnsByTable(db)).size).toBe(21);
     }),
   TIMEOUT_MS,
 );

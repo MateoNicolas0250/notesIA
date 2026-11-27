@@ -6,7 +6,6 @@ import {
 import {
   createAccountDeletionRepository,
   createAiRepository,
-  createIdempotencyRepository,
   createNotificationSchedulerRepository,
   createPushDeliveryRepository,
   createPushTokenCipher,
@@ -66,7 +65,6 @@ const deletion = deletionPolicy
   ? createAccountDeletionRepository(pool, deletionPolicy, process.env.BETTER_AUTH_SECRET)
   : null;
 let nextAuditCleanup = 0;
-const idempotency = createIdempotencyRepository(pool);
 const ai = createAiRepository(pool);
 const health = createWorkerHealthServer(readWorkerHealthListenConfig(process.env));
 let nextStorageCleanup = 0;
@@ -114,18 +112,11 @@ while (running) {
     }
     if (Date.now() >= nextStorageCleanup) {
       const expiredSessions = await purgeExpiredSecureStorage(pool);
-      const expiredKeys = await idempotency.purgeExpired();
       const unverified = await purgeUnverifiedAccounts(pool);
       // Primero los avisos viejos: así sus planes también pueden borrarse.
       const oldNotices = await purgeOldNotifications(pool);
       const oldPlans = await purgeOldPlans(pool);
-      if (
-        expiredSessions < 500 &&
-        expiredKeys < 500 &&
-        unverified < 500 &&
-        oldPlans < 500 &&
-        oldNotices < 500
-      )
+      if (expiredSessions < 500 && unverified < 500 && oldPlans < 500 && oldNotices < 500)
         nextStorageCleanup = Date.now() + 60 * 60 * 1000;
     }
     const idle =

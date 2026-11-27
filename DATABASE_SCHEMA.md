@@ -1,6 +1,6 @@
 # Esquema de base de datos
 
-La instantánea de referencia del esquema vigente (22 tablas) está en `database/schema.sql`;
+La instantánea de referencia del esquema vigente (21 tablas) está en `database/schema.sql`;
 las migraciones de `packages/db/migrations` son la fuente de verdad.
 
 ## Principios
@@ -34,7 +34,9 @@ La migración 0077 retiró `roles_usuario` y `solicitudes_eliminacion`, que pasa
 
 La migración 0078 retiró `perfiles_usuario`, `revisiones_planificacion` y `planificacion_automatica`, que pasan a columnas de `autenticacion.usuarios`, y unió `preferencias_avisos` en `preferencias_usuario` (quedan 25 tablas). Perfil: `nombre`, `avatar` (obligatorio, con valor predeterminado), `idioma`, `zona_horaria`, `configuracion_inicial_en`, `perfil_version`, `perfil_creado_en` y `perfil_actualizado_en`. Planificación: `revision_planificacion` y `plan_automatico_revision`, `plan_automatico_fecha` y `plan_automatico_intentado_en`, las tres vacías (sin intentos) o completas. Preferencias de avisos: `anticipacion_plazo_minutos`, `anticipacion_bloque_minutos`, `enfriamiento_riesgo_minutos`, `avisos_version` y `avisos_actualizado_en`. Perfil, preferencias y avisos conservan versiones y fechas separadas. La revisión la avanzan los triggers de actividades, horas ocupadas, horario de estudio y límites de las preferencias, y un trigger `BEFORE UPDATE` de la cuenta al cambiar la zona horaria (el resto del perfil ya no la avanza); no cambia `actualizado_en`. Esa fila de la cuenta es el bloqueo del plan y del riesgo, con `FOR NO KEY UPDATE` para no detener a quien solo la referencia; por eso el borrado de cuentas toma `FOR UPDATE SKIP LOCKED` y el programador de avisos no la bloquea. La aplicación ya no puede borrar preferencias. La reversión recupera las cuatro tablas con sus valores actuales.
 
-La migración 0080 retiró `documentos_privacidad` y `consentimientos` (quedan 22 tablas). Los textos legales quedan fijos en el código, en `packages/contracts/src/legal-documents.ts`: una sola copia que va en la APK y usan también la API y el panel. La cuenta guarda la última decisión sobre cada uno: `terminos_version` y `terminos_aceptados_en`; `privacidad_version` y `privacidad_aceptada_en`; y `consentimiento_ia_version`, `consentimiento_ia_decision` (`accepted` o `revoked`) y `consentimiento_ia_en`. Cada grupo está completo o vacío (CHECK). Solo la API las escribe y Better Auth no las declara. Una aceptación se conservó solo si su texto era exactamente el incluido (por huella SHA-256 del contenido); si alguna vigente era de otro texto, la migración se niega sin cambiar nada. El historial de decisiones queda solo en el respaldo. La reversión recupera las dos tablas con los textos del código y la última decisión de cada cuenta (ver `docs/LOCAL_DEVELOPMENT.md`).
+La migración 0081 retiró `claves_idempotencia` (quedan 21 tablas): ni la app ni el panel enviaban la cabecera `Idempotency-Key`, y la API la ignora. Repetir una creación con el mismo `id`, que genera el cliente y es la clave primaria, no crea otra fila. Se niega, sin cambiar nada, si hay una clave sin vencer con una petición en curso o creada en los últimos 5 minutos. La reversión recupera la tabla vacía.
+
+La migración 0080 retiró `documentos_privacidad` y `consentimientos` (quedaron 22 tablas). Los textos legales quedan fijos en el código, en `packages/contracts/src/legal-documents.ts`: una sola copia que va en la APK y usan también la API y el panel. La cuenta guarda la última decisión sobre cada uno: `terminos_version` y `terminos_aceptados_en`; `privacidad_version` y `privacidad_aceptada_en`; y `consentimiento_ia_version`, `consentimiento_ia_decision` (`accepted` o `revoked`) y `consentimiento_ia_en`. Cada grupo está completo o vacío (CHECK). Solo la API las escribe y Better Auth no las declara. Una aceptación se conservó solo si su texto era exactamente el incluido (por huella SHA-256 del contenido); si alguna vigente era de otro texto, la migración se niega sin cambiar nada. El historial de decisiones queda solo en el respaldo. La reversión recupera las dos tablas con los textos del código y la última decisión de cada cuenta (ver `docs/LOCAL_DEVELOPMENT.md`).
 
 La migración 0079 retiró `latido_procesos` (quedaron 24 tablas): la API pregunta la salud al worker por HTTP. Además, `notesia_app` solo puede cambiar de `configuracion_ia` las columnas que no la identifican (no `clave`, `tipo` ni `id`).
 
@@ -99,7 +101,6 @@ La migración 0074 retiró la cola push (`envios_push`) y `bandeja_salida`. El e
 | Tabla | Función |
 |---|---|
 | `auditoria` | Acciones sensibles. `categoria = 'admin'`: acciones del panel con actor, afectado y `detalle` (documento, proveedor de IA o sugerencia). `categoria = 'deletion'`: eliminación de cuentas sin identificadores directos, purgada al vencer su retención. Cada categoría tiene su forma por CHECK y la aplicación solo lee y añade. La migración 0068 unió `auditoria_admin` y `auditoria_eliminaciones`. |
-| `claves_idempotencia` | Deduplicación de mutaciones. |
 | `public.migraciones` | Técnica: versión y suma de verificación de cada migración aplicada. |
 
 ## Relaciones

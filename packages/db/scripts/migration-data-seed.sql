@@ -273,15 +273,18 @@ insert into dominio.auditoria_admin (id, actor_id, accion, objetivo_id) values
   ('d3000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000002',
    'account.suspended', 'a0000000-0000-4000-8000-000000000003');
 insert into dominio.claves_idempotencia
-  (usuario_id, clave, metodo, ruta, hash_peticion, estado_respuesta, cuerpo_respuesta, tipo_contenido) values
+  (usuario_id, clave, metodo, ruta, hash_peticion, estado_respuesta, cuerpo_respuesta, tipo_contenido,
+   creada_en, expira_en) values
   ('a0000000-0000-4000-8000-000000000001', 'd4000000-0000-4000-8000-000000000001', 'POST',
-   '/v1/activities', repeat('e', 64), 201, '{"id": "synthetic"}', 'application/json');
--- Una petición todavía en curso, con arrendamiento.
+   '/v1/activities', repeat('e', 64), 201, '{"id": "synthetic"}', 'application/json',
+   '2026-01-01T00:00:00Z', '2099-01-01T00:00:00Z');
+-- Una petición abandonada: su arrendamiento venció (0081 se niega ante una todavía viva).
 insert into dominio.claves_idempotencia
-  (usuario_id, clave, metodo, ruta, hash_peticion, propietario_arrendamiento, arrendado_hasta) values
+  (usuario_id, clave, metodo, ruta, hash_peticion, propietario_arrendamiento, arrendado_hasta,
+   creada_en, expira_en) values
   ('a0000000-0000-4000-8000-000000000001', 'd4000000-0000-4000-8000-000000000002', 'PATCH',
    '/v1/activities', repeat('f', 64), 'd4000000-0000-4000-8000-000000000003',
-   '2099-01-01T00:00:00Z');
+   '2026-01-01T00:02:00Z', '2026-01-01T00:00:00Z', '2099-01-01T00:00:00Z');
 
 insert into dominio.proveedores_ia (id, proveedor, clave_cifrada, habilitado) values
   ('e0000000-0000-4000-8000-000000000001', 'openai', '\x05ee', true),

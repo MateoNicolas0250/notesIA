@@ -2,11 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import {
-  createAiRepository,
-  createIdempotencyRepository,
-  purgeExpiredSecureStorage,
-} from "@notesia/db";
+import { createAiRepository, purgeExpiredSecureStorage } from "@notesia/db";
 import { Client, Pool } from "pg";
 
 const source = process.env.DATABASE_URL;
@@ -54,13 +50,7 @@ afterAll(async () => {
   await admin.end();
 });
 
-test("worker purges expired session and idempotency rows in bounded batches", async () => {
-  const userId = crypto.randomUUID();
-  await seed.query(
-    `INSERT INTO autenticacion.usuarios (id, nombre, correo, correo_verificado)
-     VALUES ($1, 'Mantenimiento', $2, false)`,
-    [userId, `maintenance-${userId}@example.test`],
-  );
+test("worker purges expired session rows in bounded batches", async () => {
   const hashes = [randomBytes(32), randomBytes(32), randomBytes(32)];
   await seed.query(
     `INSERT INTO autenticacion.almacen_seguro (clave_hash, expira_en)
@@ -69,36 +59,13 @@ test("worker purges expired session and idempotency rows in bounded batches", as
             ($3, now() + interval '1 hour')`,
     hashes,
   );
-  const keys = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
-  await seed.query(
-    `INSERT INTO dominio.claves_idempotencia
-      (usuario_id, clave, metodo, ruta, hash_peticion, estado_respuesta,
-       cuerpo_respuesta, expira_en)
-     VALUES ($1,$2,'POST','/v1/test',$5,200,'{}',now() - interval '2 minutes'),
-            ($1,$3,'POST','/v1/test',$5,200,'{}',now() - interval '1 minute'),
-            ($1,$4,'POST','/v1/test',$5,200,'{}',now() + interval '1 hour')`,
-    [userId, ...keys, "0".repeat(64)],
-  );
-
-  const idempotency = createIdempotencyRepository(runtime);
   expect(await purgeExpiredSecureStorage(runtime, 1)).toBe(1);
-  expect(await idempotency.purgeExpired(1)).toBe(1);
   expect(await purgeExpiredSecureStorage(runtime, 1)).toBe(1);
-  expect(await idempotency.purgeExpired(1)).toBe(1);
   expect(await purgeExpiredSecureStorage(runtime, 1)).toBe(0);
-  expect(await idempotency.purgeExpired(1)).toBe(0);
   expect((await seed.query(`SELECT clave_hash FROM autenticacion.almacen_seguro`)).rows).toEqual([
     { clave_hash: hashes[2] },
   ]);
-  expect(
-    (
-      await seed.query(`SELECT clave FROM dominio.claves_idempotencia WHERE usuario_id = $1`, [
-        userId,
-      ])
-    ).rows,
-  ).toEqual([{ clave: keys[2] }]);
   await expect(purgeExpiredSecureStorage(runtime, 0)).rejects.toThrow();
-  await expect(idempotency.purgeExpired(1001)).rejects.toThrow();
 });
 
 test("worker marks abandoned AI reservations uncertain without releasing budget", async () => {

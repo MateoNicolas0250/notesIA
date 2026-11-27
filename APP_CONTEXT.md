@@ -367,7 +367,7 @@ Base `/v1`.
 - UUID públicos.
 - Fechas ISO 8601 UTC.
 - Zona horaria IANA en perfil.
-- `Idempotency-Key` en mutaciones reintentables.
+- Las creaciones llevan un `id` generado por el cliente: repetirlas no crea otra fila.
 - `version` en recursos sincronizables.
 - Conflicto de versión: `409`.
 - Validación: `422`.

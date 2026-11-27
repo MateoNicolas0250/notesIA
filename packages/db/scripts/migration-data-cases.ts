@@ -1214,4 +1214,10 @@ export const migrationDataCases: MigrationDataCase[] = [
       );
     },
   },
+  {
+    name: "T14: se retira la caché de claves de idempotencia",
+    // La semilla común deja una respuesta guardada y una petición abandonada, ambas antiguas.
+    // Solo eran respuestas de corta duración: no se copian.
+    removes: ["dominio.claves_idempotencia"],
+  },
 ];

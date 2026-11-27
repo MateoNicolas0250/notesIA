@@ -2,8 +2,8 @@
 
 Fecha de revisión: 2026-09-25. El alcance de este cierre es funcional. El trabajo
 visual y la identidad final de la interfaz quedan para una etapa posterior.
-Las tablas y flujos de este documento describen el sistema vigente (22 tablas, migración
-`0080`); la «Evidencia del cierre local» conserva las cifras de aquella fecha.
+Las tablas y flujos de este documento describen el sistema vigente (21 tablas, migración
+`0081`); la «Evidencia del cierre local» conserva las cifras de aquella fecha.
 
 ## Estado por etapa
 

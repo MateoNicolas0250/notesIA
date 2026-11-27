@@ -1,4 +1,4 @@
--- Esquema de referencia: instantánea de una base PostgreSQL migrada hasta 0080 (22 tablas),
+-- Esquema de referencia: instantánea de una base PostgreSQL migrada hasta 0081 (21 tablas),
 -- generada con pg_dump --schema-only --no-owner y sin sus comentarios ni ajustes de sesión.
 -- No sirve para instalar el sistema: la única fuente son las migraciones de
 -- packages/db/migrations, que además crean el rol notesia_app y registran cada versión aplicada.
@@ -382,23 +382,6 @@ ALTER TABLE dominio.eventos_calendario ALTER COLUMN orden ADD GENERATED ALWAYS A
     CACHE 1
 );
 
-CREATE TABLE dominio.claves_idempotencia (
-    usuario_id uuid NOT NULL,
-    clave uuid NOT NULL,
-    metodo character varying(8) NOT NULL,
-    ruta text NOT NULL,
-    hash_peticion character(64) NOT NULL,
-    estado_respuesta integer,
-    cuerpo_respuesta jsonb,
-    tipo_contenido text,
-    creada_en timestamp with time zone DEFAULT now() NOT NULL,
-    expira_en timestamp with time zone DEFAULT (now() + '24:00:00'::interval) NOT NULL,
-    propietario_arrendamiento uuid,
-    arrendado_hasta timestamp with time zone,
-    CONSTRAINT claves_idempotencia_arrendamiento_ck CHECK ((((estado_respuesta IS NULL) AND (propietario_arrendamiento IS NOT NULL) AND (arrendado_hasta IS NOT NULL)) OR ((estado_respuesta IS NOT NULL) AND (propietario_arrendamiento IS NULL) AND (arrendado_hasta IS NULL)))),
-    CONSTRAINT claves_idempotencia_respuesta_ck CHECK ((((estado_respuesta IS NULL) AND (cuerpo_respuesta IS NULL)) OR (((estado_respuesta >= 200) AND (estado_respuesta <= 499)) AND (cuerpo_respuesta IS NOT NULL))))
-);
-
 CREATE TABLE dominio.configuracion_ia (
     clave text NOT NULL,
     tipo text NOT NULL,
@@ -674,9 +657,6 @@ ALTER TABLE ONLY dominio.bloques_plan
 ALTER TABLE ONLY dominio.bloques_plan
     ADD CONSTRAINT bloques_plan_usuario_id_uq UNIQUE (usuario_id, id);
 
-ALTER TABLE ONLY dominio.claves_idempotencia
-    ADD CONSTRAINT claves_idempotencia_pkey PRIMARY KEY (usuario_id, clave);
-
 ALTER TABLE ONLY dominio.configuracion_ia
     ADD CONSTRAINT configuracion_ia_id_uq UNIQUE (id);
 
@@ -759,10 +739,6 @@ CREATE INDEX auditoria_expiracion_idx ON dominio.auditoria USING btree (expira_e
 CREATE INDEX bloques_plan_actividad ON dominio.bloques_plan USING btree (usuario_id, actividad_id);
 
 CREATE INDEX bloques_plan_plan_inicio_idx ON dominio.bloques_plan USING btree (usuario_id, plan_id, inicia_en, id);
-
-CREATE INDEX claves_idempotencia_arrendadas_idx ON dominio.claves_idempotencia USING btree (arrendado_hasta) WHERE (estado_respuesta IS NULL);
-
-CREATE INDEX claves_idempotencia_expira_idx ON dominio.claves_idempotencia USING btree (expira_en);
 
 CREATE INDEX configuracion_ia_proveedor_idx ON dominio.configuracion_ia USING btree (proveedor_clave) WHERE (proveedor_clave IS NOT NULL);
 
@@ -876,9 +852,6 @@ ALTER TABLE ONLY dominio.bloques_plan
 ALTER TABLE ONLY dominio.bloques_plan
     ADD CONSTRAINT bloques_plan_plan_fk FOREIGN KEY (usuario_id, plan_id) REFERENCES dominio.planes(usuario_id, id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY dominio.claves_idempotencia
-    ADD CONSTRAINT claves_idempotencia_usuario_id_fkey FOREIGN KEY (usuario_id) REFERENCES autenticacion.usuarios(id) ON DELETE CASCADE;
-
 ALTER TABLE ONLY dominio.configuracion_ia
     ADD CONSTRAINT configuracion_ia_proveedor_fk FOREIGN KEY (proveedor_clave) REFERENCES dominio.configuracion_ia(clave);
 
@@ -983,8 +956,6 @@ GRANT SELECT,INSERT ON TABLE dominio.auditoria TO notesia_app;
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE dominio.bloques_plan TO notesia_app;
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE dominio.eventos_calendario TO notesia_app;
-
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE dominio.claves_idempotencia TO notesia_app;
 
 GRANT SELECT,INSERT ON TABLE dominio.configuracion_ia TO notesia_app;
 

@@ -172,7 +172,7 @@ flowchart LR
 | RNF-02 | Rendimiento | Preview determinístico p95 menor o igual a 2 s para el horizonte estándar. |
 | RNF-03 | Seguridad | Ningún secreto debe aparecer en bundle, respuesta, telemetría o repositorio. |
 | RNF-04 | Seguridad | Toda ruta privada debe rechazar falta de sesión, rol incorrecto y acceso cruzado. |
-| RNF-05 | Integridad | Las mutaciones reintentables usan idempotencia; los recursos editables usan `version`. |
+| RNF-05 | Integridad | Repetir una creación con el mismo `id` del cliente no crea otra fila; los recursos editables usan `version`. |
 | RNF-06 | Tiempo | Instantes en UTC y presentación según zona IANA del perfil. |
 | RNF-07 | Resiliencia | El flujo manual debe continuar cuando IA, push o SMTP no están disponibles. |
 | RNF-08 | Offline | Una mutación aceptada localmente no se pierde al interrumpirse la red. |
@@ -266,7 +266,7 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    R[Solicitud HTTPS] --> MW[Middleware\nrequest ID, trace, tamaño, consentimiento, idempotencia]
+    R[Solicitud HTTPS] --> MW[Middleware\nrequest ID, trace, tamaño, consentimiento]
     MW --> AU[Sesión y autorización]
     AU --> V[Validación Zod]
     V --> UC[Caso de uso]
@@ -523,7 +523,7 @@ sequenceDiagram
 - UUID como identificadores públicos;
 - DTO validados con Zod; no se serializan filas ORM;
 - cookie de sesión; no se confía en roles enviados por el cliente;
-- `Idempotency-Key` UUID para mutaciones reintentables cubiertas;
+- las creaciones llevan un `id` UUID generado por el cliente, que es la clave primaria;
 - `version` para control optimista;
 - paginación por cursor opaco;
 - tamaño máximo general de mutación: 128 KiB;
@@ -565,11 +565,18 @@ Ejemplo:
 
 El inventario normativo completo y sus esquemas se encuentran en [`contracts/openapi.yaml`](contracts/openapi.yaml).
 
-### 13.3 Idempotencia y concurrencia
+### 13.3 Reintentos y concurrencia
 
-La API guarda durante 24 horas el resultado de las mutaciones cubiertas. La clave se asocia a usuario, método, ruta y hash del cuerpo. Reusar la clave con otro contenido o mientras el primer intento continúa produce conflicto. El lease dura dos minutos y se renueva mientras la solicitud se procesa.
+No hay caché de respuestas: una cabecera `Idempotency-Key` se ignora. La protección ante una creación reintentada es el `id` que genera el cliente. Repetir la misma solicitud no crea otra fila:
 
-Las rutas de auth, admin, IA, consentimiento, exportación y eliminación tienen controles propios y quedan fuera del middleware general de idempotencia. El control optimista evita sobrescribir cambios hechos desde otro dispositivo.
+| Creación | Misma solicitud | Mismo `id` con otros datos |
+|---|---|---|
+| Actividad, subtarea, hora ocupada | `200` con la fila guardada | `409` (`ACTIVITY_CONFLICT`, `SUBTASK_CONFLICT`, `EVENT_CONFLICT`) |
+| Regla de disponibilidad | `200` con la fila guardada | `409 VERSION_CONFLICT` |
+| Reporte | `201` con la fila guardada | `201` con el reporte original, sin cambiarlo (`409 VERSION_CONFLICT` si el `id` es de otra cuenta) |
+| Aviso del panel | `201` con el aviso guardado | `409 CONFLICT` si cambia el título o el mensaje |
+
+El control optimista evita sobrescribir cambios hechos desde otro dispositivo.
 
 ## 14. Persistencia
 
@@ -597,7 +604,7 @@ Las rutas de auth, admin, IA, consentimiento, exportación y eliminación tienen
 | IA | `configuracion_ia`, `uso_ia`, `sesiones_asistente` |
 | Avisos | `notificaciones` (incluye el estado del envío push), `dispositivos_push`, `anuncios` |
 | Soporte | `reportes` (con su historial de solo adición) |
-| Operación | `claves_idempotencia`, `auditoria`; técnica: `public.migraciones` |
+| Operación | `auditoria`; técnica: `public.migraciones` |
 
 ### 14.3 Restricciones destacadas
 
@@ -612,7 +619,7 @@ Las rutas de auth, admin, IA, consentimiento, exportación y eliminación tienen
 - actividad, evento, regla y perfil con versión positiva;
 - credenciales, push y tokens cifrados antes de persistir.
 
-Son 22 tablas en total. Las 80 migraciones de `packages/db/migrations` son la fuente de verdad evolutiva. `database/schema.sql` es una instantánea de referencia del esquema vigente, generada desde una base migrada; no sirve para instalar el sistema.
+Son 21 tablas en total. Las 81 migraciones de `packages/db/migrations` son la fuente de verdad evolutiva. `database/schema.sql` es una instantánea de referencia del esquema vigente, generada desde una base migrada; no sirve para instalar el sistema.
 
 ## 15. Offline y sincronización móvil
 
@@ -631,7 +638,7 @@ flowchart TD
     ALLOW -->|No| WAIT[Informar que requiere conexión]
     LOCAL --> REC[NetInfo detecta reconexión]
     QUEUE --> REC
-    REC --> SYNC[Enviar en orden con backoff e idempotencia]
+    REC --> SYNC[Enviar en orden con backoff]
     SYNC --> CACHE
 ```
 
@@ -672,7 +679,7 @@ Las claves se cifran con `AI_ENCRYPTION_KEY`, son write-only y nunca regresan al
 | Contraseña expuesta | Argon2id; nunca se registra ni persiste en claro. |
 | Escalada administrativa | Rol en servidor, MFA obligatorio, sesión fresca, rate limit y auditoría. |
 | CSRF/origen administrativo | Validación del origen exacto en mutaciones sensibles. |
-| Reintento duplicado | Idempotency key, mutation ID y constraints únicos. |
+| Reintento duplicado | `id` generado por el cliente, mutation ID y constraints únicos. |
 | Payload abusivo | límite general de 128 KiB y validación estricta. |
 | Secretos IA/push | cifrado en servidor, respuesta write-only y comprobación de bundle. |
 | Prompt injection | contenido tratado como dato, sin acceso general a DB y salida estructurada validada. |
@@ -722,7 +729,7 @@ El worker también:
 - ejecuta planificación automática;
 - procesa eliminaciones vencidas;
 - reconcilia reservas de IA abandonadas;
-- purga sesiones, claves idempotentes, cuentas no verificadas, planes y avisos expirados;
+- purga sesiones, cuentas no verificadas, planes y avisos expirados;
 - responde su salud en `GET /health` (puerto 3101): solo estado y hora del último ciclo que encontró la base disponible.
 
 ## 19. Observabilidad
@@ -807,7 +814,7 @@ El script `./iniciar-notesia-local.sh` prepara la ejecución local coordinada. M
 | Nivel | Cobertura esperada |
 |---|---|
 | Unitarias | disponibilidad, tiempo, planificación, riesgo, mensajes push, configuración y validadores |
-| Integración PostgreSQL | repositorios, transacciones, envíos push, idempotencia, auth, planes, riesgo, notificaciones, IA y acceso cruzado |
+| Integración PostgreSQL | repositorios, transacciones, envíos push, creaciones repetidas, auth, planes, riesgo, notificaciones, IA y acceso cruzado |
 | Componentes móvil | formularios, loading, vacío, error, offline, navegación, accesibilidad y conflictos |
 | Componentes admin | permisos, formularios, claves write-only, confirmaciones, filtros y paginación |
 | E2E | acceso administrativo y flujos críticos de estudiante |

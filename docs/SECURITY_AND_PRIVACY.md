@@ -27,7 +27,7 @@
 - límites de body;
 - validación estricta;
 - rate limit en auth, IA y admin;
-- idempotencia;
+- creaciones con `id` del cliente, sin filas repetidas;
 - errores sin stack/SQL;
 - cabeceras de seguridad;
 - request ID.
@@ -107,7 +107,7 @@ Antes de producción definir plazos para:
 | Robo de sesión | Keystore/Keychain en móvil; cookie HttpOnly en admin, rotación y revocación. |
 | Key IA en bundle | Solo servidor + secret manager. |
 | Prompt injection | Delimitación, sin tools, salida validada. |
-| Duplicación por reintento | Idempotency-Key. |
+| Duplicación por reintento | `id` generado por el cliente como clave primaria. |
 | Conflicto offline | Versionado y 409. |
 | Abuso/costo IA | Rate limit, cuota y presupuesto. |
 | Log sensible | Redacción y allowlist. |

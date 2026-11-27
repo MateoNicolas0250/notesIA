@@ -16,7 +16,6 @@ import {
   createAssistantSessionRepository,
   createAvailabilityRepository,
   createCalendarEventRepository,
-  createIdempotencyRepository,
   createNotificationPreferenceRepository,
   createNotificationRepository,
   createPlanRepository,
@@ -26,7 +25,6 @@ import {
   createPushDeviceRepository,
   createPushTokenCipher,
   createReportRepository,
-  createRequestTransactionPool,
   createSubtaskRepository,
   createTracedPool,
 } from "@notesia/db";
@@ -58,9 +56,7 @@ const runtime = readApiRuntimeConfig(process.env);
 
 configureTraceObserver(writeTraceObservation);
 const domainPool = createTracedPool(new Pool({ connectionString: databaseUrl, max: 10 }));
-const requestTransactions = createRequestTransactionPool(domainPool);
-const repositoryPool = requestTransactions.pool;
-const aiRepository = createAiRepository(repositoryPool);
+const aiRepository = createAiRepository(domainPool);
 const aiKeyCipher = process.env.AI_ENCRYPTION_KEY
   ? createAiKeyCipher(process.env.AI_ENCRYPTION_KEY)
   : null;
@@ -70,7 +66,7 @@ const pushCipher = process.env.PUSH_ENCRYPTION_KEY
 const deletionPolicy = readDeletionPolicy(process.env);
 const operationalAlertConfig = readOperationalAlertConfig(process.env);
 const adminRepository = createAdminRepository(
-  repositoryPool,
+  domainPool,
   process.env.BETTER_AUTH_SECRET as string,
   createWorkerHealthProbe(readWorkerHealthUrl(process.env)),
 );
@@ -81,59 +77,54 @@ const app = createApp(
   authHandler,
   {
     getSession,
-    profiles: createProfileRepository(repositoryPool),
-    preferences: createPreferenceRepository(repositoryPool),
+    profiles: createProfileRepository(domainPool),
+    preferences: createPreferenceRepository(domainPool),
   },
   {
     getSession,
-    activities: createActivityRepository(repositoryPool),
-    profiles: createProfileRepository(repositoryPool),
+    activities: createActivityRepository(domainPool),
+    profiles: createProfileRepository(domainPool),
   },
   {
     getSession,
-    activities: createActivityRepository(repositoryPool),
-    subtasks: createSubtaskRepository(repositoryPool),
+    activities: createActivityRepository(domainPool),
+    subtasks: createSubtaskRepository(domainPool),
   },
   {
     getSession,
-    events: createCalendarEventRepository(repositoryPool),
-    profiles: createProfileRepository(repositoryPool),
+    events: createCalendarEventRepository(domainPool),
+    profiles: createProfileRepository(domainPool),
   },
   {
     getSession,
-    availability: createAvailabilityRepository(repositoryPool),
-    events: createCalendarEventRepository(repositoryPool),
-    profiles: createProfileRepository(repositoryPool),
+    availability: createAvailabilityRepository(domainPool),
+    events: createCalendarEventRepository(domainPool),
+    profiles: createProfileRepository(domainPool),
   },
   {
     getSession,
-    plans: createPlanRepository(repositoryPool),
-    preferences: createPreferenceRepository(repositoryPool),
-    activities: createActivityRepository(repositoryPool),
-    availability: createAvailabilityRepository(repositoryPool),
-    events: createCalendarEventRepository(repositoryPool),
-    profiles: createProfileRepository(repositoryPool),
+    plans: createPlanRepository(domainPool),
+    preferences: createPreferenceRepository(domainPool),
+    activities: createActivityRepository(domainPool),
+    availability: createAvailabilityRepository(domainPool),
+    events: createCalendarEventRepository(domainPool),
+    profiles: createProfileRepository(domainPool),
   },
   {
     getSession,
-    idempotency: createIdempotencyRepository(repositoryPool),
-    withTransaction: requestTransactions.withTransaction,
+    notifications: createNotificationRepository(domainPool),
+    preferences: createNotificationPreferenceRepository(domainPool),
   },
   {
     getSession,
-    notifications: createNotificationRepository(repositoryPool),
-    preferences: createNotificationPreferenceRepository(repositoryPool),
-  },
-  {
-    getSession,
-    privacy: createPrivacyRepository(repositoryPool),
+    privacy: createPrivacyRepository(domainPool),
   },
   {
     getSession,
     admin: adminRepository,
-    reports: createReportRepository(repositoryPool),
-    announcements: createAnnouncementRepository(repositoryPool),
-    rateLimiter: createAdminRateLimiter(repositoryPool, process.env.BETTER_AUTH_SECRET as string),
+    reports: createReportRepository(domainPool),
+    announcements: createAnnouncementRepository(domainPool),
+    rateLimiter: createAdminRateLimiter(domainPool, process.env.BETTER_AUTH_SECRET as string),
     verifyPassword: async (headers, password) => {
       try {
         return (await auth.api.verifyPassword({ headers, body: { password } })).status;
@@ -149,8 +140,8 @@ const app = createApp(
   {
     getSession,
     gateway: createAiGateway(aiRepository, aiKeyCipher),
-    context: createAiContextRepository(repositoryPool),
-    sessions: createAssistantSessionRepository(repositoryPool),
+    context: createAiContextRepository(domainPool),
+    sessions: createAssistantSessionRepository(domainPool),
   },
   {
     getSession,
@@ -161,11 +152,11 @@ const app = createApp(
         return false;
       }
     },
-    exports: createAccountExportRepository(repositoryPool),
+    exports: createAccountExportRepository(domainPool),
   },
   {
     getSession,
-    devices: createPushDeviceRepository(repositoryPool),
+    devices: createPushDeviceRepository(domainPool),
     cipher: pushCipher,
   },
   {
@@ -178,11 +169,7 @@ const app = createApp(
       }
     },
     deletions: deletionPolicy
-      ? createAccountDeletionRepository(
-          repositoryPool,
-          deletionPolicy,
-          process.env.BETTER_AUTH_SECRET,
-        )
+      ? createAccountDeletionRepository(domainPool, deletionPolicy, process.env.BETTER_AUTH_SECRET)
       : null,
   },
   writeHttpObservation,

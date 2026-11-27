@@ -36,6 +36,7 @@ async function createDatabase() {
          PRIMARY KEY (scope_id, cache_key)
        ) STRICT`,
     ],
+    // idempotency_key quedó sin uso: se conserva para no cambiar las colas ya instaladas.
     [
       `CREATE TABLE IF NOT EXISTS mutation_outbox (
          id TEXT PRIMARY KEY,

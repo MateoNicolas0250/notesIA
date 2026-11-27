@@ -4,7 +4,6 @@ import {
   char,
   date,
   integer,
-  jsonb,
   pgSchema,
   smallint,
   text,
@@ -177,23 +176,6 @@ export const planBlocks = domainSchema.table("bloques_plan", {
   startsAt: timestamp("inicia_en", { withTimezone: true }).notNull(),
   endsAt: timestamp("termina_en", { withTimezone: true }).notNull(),
   isLocked: boolean("bloqueado").notNull().default(false),
-});
-
-export const idempotencyKeys = domainSchema.table("claves_idempotencia", {
-  userId: uuid("usuario_id")
-    .notNull()
-    .references(() => authUsers.id, { onDelete: "cascade" }),
-  key: uuid("clave").notNull(),
-  method: varchar("metodo", { length: 8 }).notNull(),
-  path: text("ruta").notNull(),
-  requestHash: char("hash_peticion", { length: 64 }).notNull(),
-  responseStatus: integer("estado_respuesta"),
-  responseBody: jsonb("cuerpo_respuesta"),
-  contentType: text("tipo_contenido"),
-  leaseOwner: uuid("propietario_arrendamiento"),
-  leasedUntil: timestamp("arrendado_hasta", { withTimezone: true }),
-  createdAt: timestamp("creada_en", { withTimezone: true }).notNull().defaultNow(),
-  expiresAt: timestamp("expira_en", { withTimezone: true }).notNull(),
 });
 
 export const announcements = domainSchema.table("anuncios", {

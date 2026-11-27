@@ -29,7 +29,6 @@ async function queueRequest(
     method: "DELETE" | "PATCH" | "POST" | "PUT";
     path: string;
     body?: unknown;
-    idempotencyKey?: string;
   },
 ): Promise<never> {
   try {
@@ -49,7 +48,6 @@ export async function requestJson<T extends z.ZodType>(
   options: {
     method?: "DELETE" | "GET" | "PATCH" | "POST" | "PUT";
     body?: unknown;
-    idempotencyKey?: string;
     queue?: QueueMetadata;
     timeoutMs?: number;
   } = {},
@@ -68,7 +66,6 @@ export async function requestJson<T extends z.ZodType>(
         method: method as "DELETE" | "PATCH" | "POST" | "PUT",
         path,
         body: options.body,
-        idempotencyKey: options.idempotencyKey,
       });
     throw new ApiError("Esta acción requiere conexión.", "NETWORK_REQUIRED");
   }
@@ -81,7 +78,6 @@ export async function requestJson<T extends z.ZodType>(
       headers: {
         Accept: "application/json",
         ...(cookie ? { Cookie: cookie } : {}),
-        ...(options.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : {}),
         ...(options.body === undefined ? {} : { "Content-Type": "application/json" }),
       },
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -118,7 +114,6 @@ export async function requestJson<T extends z.ZodType>(
         method: method as "DELETE" | "PATCH" | "POST" | "PUT",
         path,
         body: options.body,
-        idempotencyKey: options.idempotencyKey,
       });
     if (controller.signal.aborted)
       throw new ApiError("El servidor tardó en responder. Inténtalo de nuevo.", "API_TIMEOUT");

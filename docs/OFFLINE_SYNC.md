@@ -36,7 +36,7 @@ type PendingMutation = {
 
 ## Conflictos
 
-- creación con UUID cliente: idempotente;
+- creación con UUID cliente: repetirla no crea otra fila;
 - texto/fecha: conflicto explícito;
 - progreso: no “last write wins” silencioso si ambos cambiaron;
 - plan: no aplicar offline;

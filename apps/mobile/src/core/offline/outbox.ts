@@ -17,7 +17,6 @@ const outboxRowSchema = z.object({
   method: z.enum(["DELETE", "PATCH", "POST", "PUT"]),
   path: z.string(),
   body_json: z.string().nullable(),
-  idempotency_key: z.string().nullable(),
   created_at: z.string(),
   status: z.enum(["pending", "conflict", "failed"]),
   attempt_count: z.number(),
@@ -41,7 +40,6 @@ export async function enqueueMutation(
     method: "DELETE" | "PATCH" | "POST" | "PUT";
     path: string;
     body?: unknown;
-    idempotencyKey?: string;
   },
 ) {
   const scope = await getSessionScope();
@@ -60,8 +58,8 @@ export async function enqueueMutation(
     await transaction.execute(
       `INSERT OR IGNORE INTO mutation_outbox(
          id, scope_id, entity, operation, entity_id, base_version, method, path,
-         body_json, idempotency_key, created_at, status
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+         body_json, created_at, status
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
       [
         metadata.id,
         scope,
@@ -72,7 +70,6 @@ export async function enqueueMutation(
         request.method,
         request.path,
         bodyJson,
-        request.idempotencyKey ?? null,
         new Date().toISOString(),
       ],
     );
@@ -85,8 +82,7 @@ export async function listQueuedMutations() {
   const database = await localDatabase();
   const result = await database.execute(
     `SELECT id, entity, operation, entity_id, base_version, method, path, body_json,
-            idempotency_key, created_at, status, attempt_count, next_attempt_at,
-            error_code, error_title
+            created_at, status, attempt_count, next_attempt_at, error_code, error_title
      FROM mutation_outbox WHERE scope_id = ? ORDER BY created_at ASC`,
     [scope],
   );
@@ -137,7 +133,6 @@ export async function syncOutbox() {
           Accept: "application/json",
           Cookie: cookie,
           ...(item.body_json ? { "Content-Type": "application/json" } : {}),
-          ...(item.idempotency_key ? { "Idempotency-Key": item.idempotency_key } : {}),
         },
         body: item.body_json ?? undefined,
       });

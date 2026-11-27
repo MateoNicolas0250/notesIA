@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { healthSchema, type Problem, readinessSchema } from "@notesia/contracts";
 import type {
   AccountDeletionRepository,
@@ -12,7 +11,6 @@ import type {
   AssistantSessionRepository,
   AvailabilityRepository,
   CalendarEventRepository,
-  IdempotencyRepository,
   NotificationPreferenceRepository,
   NotificationRepository,
   PlanRepository,
@@ -35,7 +33,6 @@ import {
   type TraceObservation,
 } from "@notesia/observability";
 import { Hono } from "hono";
-import { z } from "zod";
 import { supportedAuthRoutes } from "./auth/supported-routes";
 import { registerAccountDeletionRoutes } from "./modules/account-deletion/routes";
 import { registerAccountExportRoutes } from "./modules/account-export/routes";
@@ -96,12 +93,6 @@ type PlanDependencies = {
   profiles: ProfileRepository;
   now?(): Date;
 };
-type IdempotencyDependencies = {
-  getSession(headers: Headers): Promise<Session | null>;
-  idempotency: IdempotencyRepository;
-  withTransaction<T>(action: () => Promise<T>): Promise<T>;
-};
-class IdempotencyRollback extends Error {}
 type NotificationDependencies = {
   getSession(headers: Headers): Promise<Session | null>;
   notifications: NotificationRepository;
@@ -158,7 +149,6 @@ export function createApp(
   calendarEventDependencies?: CalendarEventDependencies,
   availabilityDependencies?: AvailabilityDependencies,
   planDependencies?: PlanDependencies,
-  idempotencyDependencies?: IdempotencyDependencies,
   notificationDependencies?: NotificationDependencies,
   privacyDependencies?: PrivacyDependencies,
   adminDependencies?: AdminDependencies,
@@ -325,94 +315,6 @@ export function createApp(
         403,
         { "Content-Type": "application/problem+json" },
       );
-    });
-
-  if (idempotencyDependencies)
-    app.use("/v1/*", async (c, next) => {
-      const method = c.req.method.toUpperCase();
-      const key = c.req.header("Idempotency-Key");
-      if (
-        !["POST", "PATCH", "PUT", "DELETE"].includes(method) ||
-        !key ||
-        c.req.path.startsWith("/v1/auth/") ||
-        c.req.path.startsWith("/v1/admin/") ||
-        c.req.path.startsWith("/v1/ai/") ||
-        c.req.path.startsWith("/v1/me/consents") ||
-        c.req.path === "/v1/me/export" ||
-        c.req.path === "/v1/me/deletion-request"
-      )
-        return next();
-      const problem = (status: 409 | 422, code: string, title: string) =>
-        c.json(
-          {
-            type: `https://notesia.local/problems/${code.toLowerCase().replaceAll("_", "-")}`,
-            title,
-            status,
-            code,
-            requestId: crypto.randomUUID(),
-          } satisfies Problem,
-          status,
-          { "Content-Type": "application/problem+json" },
-        );
-      if (!z.uuid().safeParse(key).success)
-        return problem(422, "VALIDATION_FAILED", "Idempotency-Key debe ser un UUID.");
-      const session = await idempotencyDependencies.getSession(c.req.raw.headers);
-      if (!session) return next();
-      const body = await c.req.raw.clone().arrayBuffer();
-      if (body.byteLength > 131072)
-        return problem(422, "VALIDATION_FAILED", "Solicitud demasiado grande.");
-      const path = new URL(c.req.url).pathname + new URL(c.req.url).search;
-      const claim = {
-        userId: session.user.id,
-        key,
-        method,
-        path,
-        hash: createHash("sha256").update(new Uint8Array(body)).digest("hex"),
-      };
-      const result = await idempotencyDependencies.idempotency.claim(claim);
-      if (result.kind === "conflict")
-        return problem(409, "VERSION_CONFLICT", "La clave ya se usó con otra solicitud.");
-      if (result.kind === "pending")
-        return problem(409, "VERSION_CONFLICT", "La solicitud anterior sigue en proceso.");
-      if (result.kind === "replayed")
-        return new Response(result.status === 204 ? null : JSON.stringify(result.body), {
-          status: result.status,
-          headers:
-            result.status === 204
-              ? undefined
-              : { "Content-Type": result.contentType ?? "application/json" },
-        });
-      const heartbeat = setInterval(() => {
-        void idempotencyDependencies.idempotency.renew(claim, result.leaseId).catch(() => {});
-      }, 30000);
-      try {
-        await idempotencyDependencies.withTransaction(async () => {
-          await next();
-          if (c.res.status >= 500) throw new IdempotencyRollback();
-          if (c.res.status === 204) {
-            await idempotencyDependencies.idempotency.complete(claim, result.leaseId, 204, {}, "");
-            return;
-          }
-          const responseBody = await c.res
-            .clone()
-            .json()
-            .catch(() => null);
-          if (responseBody === null) throw new Error("Idempotency response must be JSON");
-          await idempotencyDependencies.idempotency.complete(
-            claim,
-            result.leaseId,
-            c.res.status,
-            responseBody,
-            c.res.headers.get("content-type") ?? "application/json",
-          );
-        });
-      } catch (caught) {
-        await idempotencyDependencies.idempotency.release(claim, result.leaseId);
-        if (caught instanceof IdempotencyRollback) return;
-        throw caught;
-      } finally {
-        clearInterval(heartbeat);
-      }
     });
 
   if (authHandler) {

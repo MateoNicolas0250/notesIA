@@ -65,13 +65,6 @@ paths:
                 $ref: "#/components/schemas/Problem"
     post:
       operationId: postActivities
-      parameters:
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -129,12 +122,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -163,12 +150,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -191,12 +172,6 @@ paths:
         - in: path
           name: activityId
           required: true
-          schema:
-            type: string
-            format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
           schema:
             type: string
             format: uuid
@@ -229,12 +204,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -261,12 +230,6 @@ paths:
         - in: path
           name: activityId
           required: true
-          schema:
-            type: string
-            format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
           schema:
             type: string
             format: uuid
@@ -299,12 +262,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -331,12 +288,6 @@ paths:
         - in: path
           name: activityId
           required: true
-          schema:
-            type: string
-            format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
           schema:
             type: string
             format: uuid
@@ -369,12 +320,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -404,12 +349,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -436,12 +375,6 @@ paths:
         - in: path
           name: activityId
           required: true
-          schema:
-            type: string
-            format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
           schema:
             type: string
             format: uuid
@@ -502,12 +435,6 @@ paths:
         - in: path
           name: activityId
           required: true
-          schema:
-            type: string
-            format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
           schema:
             type: string
             format: uuid
@@ -580,12 +507,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -621,12 +542,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -659,12 +574,6 @@ paths:
         - in: path
           name: subtaskId
           required: true
-          schema:
-            type: string
-            format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
           schema:
             type: string
             format: uuid
@@ -1602,13 +1511,6 @@ paths:
                 $ref: "#/components/schemas/Problem"
     post:
       operationId: postAvailabilityRules
-      parameters:
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -1644,12 +1546,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -1679,12 +1575,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -1711,12 +1601,6 @@ paths:
         - in: path
           name: ruleId
           required: true
-          schema:
-            type: string
-            format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
           schema:
             type: string
             format: uuid
@@ -1814,13 +1698,6 @@ paths:
                 $ref: "#/components/schemas/Problem"
     post:
       operationId: postCalendarEvents
-      parameters:
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -1878,12 +1755,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -1912,12 +1783,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -1940,12 +1805,6 @@ paths:
         - in: path
           name: eventId
           required: true
-          schema:
-            type: string
-            format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
           schema:
             type: string
             format: uuid
@@ -1975,12 +1834,6 @@ paths:
         - in: path
           name: eventId
           required: true
-          schema:
-            type: string
-            format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
           schema:
             type: string
             format: uuid
@@ -2185,13 +2038,6 @@ paths:
                 $ref: "#/components/schemas/Problem"
     patch:
       operationId: patchMeNotificationPreferences
-      parameters:
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -2214,13 +2060,6 @@ paths:
   /me/onboarding/complete:
     post:
       operationId: postMeOnboardingComplete
-      parameters:
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       responses:
         "200":
           description: Respuesta correcta
@@ -2252,13 +2091,6 @@ paths:
                 $ref: "#/components/schemas/Problem"
     patch:
       operationId: patchMePreferences
-      parameters:
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -2281,13 +2113,6 @@ paths:
   /me/profile:
     patch:
       operationId: patchMeProfile
-      parameters:
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -2325,13 +2150,6 @@ paths:
                 $ref: "#/components/schemas/Problem"
     post:
       operationId: postMePushDevices
-      parameters:
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -2358,12 +2176,6 @@ paths:
         - in: path
           name: deviceId
           required: true
-          schema:
-            type: string
-            format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
           schema:
             type: string
             format: uuid
@@ -2408,12 +2220,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -2436,13 +2242,6 @@ paths:
   /notifications/read-all:
     post:
       operationId: postNotificationsReadAll
-      parameters:
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -2511,12 +2310,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -2549,12 +2342,6 @@ paths:
         - in: path
           name: blockId
           required: true
-          schema:
-            type: string
-            format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
           schema:
             type: string
             format: uuid
@@ -2592,12 +2379,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -2624,12 +2405,6 @@ paths:
         - in: path
           name: planId
           required: true
-          schema:
-            type: string
-            format: uuid
-        - in: header
-          name: Idempotency-Key
-          required: false
           schema:
             type: string
             format: uuid
@@ -2693,13 +2468,6 @@ paths:
   /plans/preview:
     post:
       operationId: postPlansPreview
-      parameters:
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -2786,13 +2554,6 @@ paths:
                 $ref: "#/components/schemas/Problem"
     post:
       operationId: postReports
-      parameters:
-        - in: header
-          name: Idempotency-Key
-          required: false
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:

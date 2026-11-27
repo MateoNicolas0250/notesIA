@@ -104,7 +104,6 @@ beforeAll(async () => {
       profiles,
       now: () => fixedNow,
     },
-    undefined,
     {
       getSession,
       notifications: createNotificationRepository(runtime),

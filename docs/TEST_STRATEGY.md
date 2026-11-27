@@ -17,7 +17,7 @@
 - transacción de dominio y colas guardadas en sus filas;
 - plan apply;
 - bloques sin solapamiento;
-- idempotencia;
+- creaciones repetidas con el mismo id;
 - control de versión;
 - claims del worker;
 - adaptadores externos con servidor fake.

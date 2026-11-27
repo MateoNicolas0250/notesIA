@@ -16,8 +16,9 @@ sesión mediante la ruta pública normal.
   las preferencias predeterminadas del usuario.
 - Calentamiento: 20 lecturas, 10 creaciones y tres previews.
 - Medición HTTP en loopback con cuerpo completo consumido: 200 listas de materias
-  con 10 peticiones simultáneas; 200 creaciones de materia con
-  `Idempotency-Key` y 10 simultáneas; 50 previews con cinco simultáneas.
+  con 10 peticiones simultáneas; 200 creaciones de actividad con 10 simultáneas;
+  50 previews con cinco simultáneas. Las mediciones fechadas de abajo son anteriores a `0081`:
+  sus creaciones llevaban `Idempotency-Key`, que la API ya no usa.
 - Carga cerrada: cada cliente envía otra petición al terminar la anterior. El
   p95 es la observación en posición `ceil(0.95 × n)` tras ordenar latencias.
 
