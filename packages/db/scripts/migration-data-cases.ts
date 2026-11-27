@@ -4,6 +4,7 @@ import { expect } from "bun:test";
 import type { Client, Pool } from "pg";
 import { createAiKeyCipher } from "../../../apps/api/src/modules/ai/key-cipher";
 import { legalDocuments } from "../../contracts/src/legal-documents";
+import { previousLegalDocuments } from "../../contracts/src/legal-documents-previous";
 import { createAiRepository } from "../src/ai-repository";
 import { createAuthMailCipher } from "../src/auth-mail-crypto";
 import { createPrivacyRepository } from "../src/privacy-repository";
@@ -337,9 +338,11 @@ const mailSeed = (type: MailType) =>
         },
       )};`;
 
-/** El texto vigente que va en el código, por tipo. */
+/** El texto publicado antes de 0080, por tipo: la versión 1, hoy vigente o archivada. */
 export const legalDocument = (type: "terms" | "privacy" | "ai") => {
-  const document = legalDocuments.find((item) => item.type === type);
+  const document = [...previousLegalDocuments, ...legalDocuments].find(
+    (item) => item.type === type && item.version === 1,
+  );
   if (!document) throw new Error(`Missing legal document: ${type}`);
   return document;
 };
@@ -1182,14 +1185,9 @@ export const migrationDataCases: MigrationDataCase[] = [
           await privacy.missingRequired(consentUser(number), "es"),
           await ai.hasCurrentConsent(consentUser(number)),
         ]);
-      expect(access).toEqual([
-        [false, true],
-        [true, false],
-        [false, true],
-        [true, false],
-        [true, false],
-        [true, false],
-      ]);
+      // La privacidad y el permiso de IA vigentes son la versión 2: lo traspasado se conserva,
+      // pero ya no basta para usar la app ni la IA.
+      expect(access).toEqual(access.map(() => [true, false]));
       expect(
         (await privacy.currentConsents(consentUser(2))).map((consent) => ({
           ...consent,

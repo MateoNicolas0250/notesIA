@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { legalDocumentIdentities, legalDocuments } from "../../contracts/src/index";
+import { previousLegalDocuments } from "../../contracts/src/legal-documents-previous";
 
 const sha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 
@@ -33,11 +34,34 @@ const VERSION_1 = [
   },
 ];
 
-test("los textos incluidos son, byte a byte, los de la versión 1 publicada", () => {
-  expect(
-    legalDocuments.map(({ content, ...document }) => ({ ...document, sha256: sha256(content) })),
-  ).toEqual(VERSION_1 as never);
-  expect(legalDocumentIdentities.map(({ id }) => id)).toEqual(VERSION_1.map(({ id }) => id));
+const withHash = (documents: typeof legalDocuments) =>
+  documents.map(({ content, ...document }) => ({ ...document, sha256: sha256(content) }));
+
+test("las versiones anteriores se conservan byte a byte y siguen identificadas", () => {
+  expect(withHash(previousLegalDocuments)).toEqual(
+    VERSION_1.filter(({ type }) => type !== "terms") as never,
+  );
+  const identities = legalDocumentIdentities.map(({ id }) => id);
+  for (const { id } of [...legalDocuments, ...previousLegalDocuments])
+    expect(identities).toContain(id);
+  expect(new Set(identities).size).toBe(legalDocuments.length + previousLegalDocuments.length);
+});
+
+test("la privacidad y el permiso de IA vigentes son la versión 2; los términos siguen en la 1", () => {
+  expect(legalDocuments.map(({ type, version }) => [type, version])).toEqual([
+    ["ai", 2],
+    ["privacy", 2],
+    ["terms", 1],
+  ]);
+  expect(withHash(legalDocuments)[2]).toEqual(VERSION_1[2] as never);
+  const previousIds = new Set(VERSION_1.map(({ id }) => id));
+  for (const { type, content, id } of legalDocuments.slice(0, 2)) {
+    expect(previousIds.has(id)).toBe(false);
+    expect(content).toContain("Versión 2 · Vigente desde 27 de noviembre de 2026");
+    expect(content).toContain("Anthropic (Estados Unidos)");
+    for (const gone of ["DeepSeek", "OpenAI", "tiempo registrado", "verificación en dos pasos"])
+      expect([type, content.includes(gone)]).toEqual([type, false]);
+  }
 });
 
 test("la migración 0080 solo conserva aceptaciones de esos mismos textos", () => {

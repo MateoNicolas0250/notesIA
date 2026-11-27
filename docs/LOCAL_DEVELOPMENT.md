@@ -363,7 +363,8 @@ teléfono solo para lo que seguía pendiente y un evento ya procesado por cada a
 ### Textos legales (0080)
 
 `0080` retira `documentos_privacidad` y `consentimientos`. Quedan 22 tablas. Los textos
-(términos, privacidad e IA, versión 1) van fijos en
+(términos en versión 1; privacidad e IA en versión 2, con los anteriores archivados en
+`legal-documents-previous.ts`) van fijos en
 `packages/contracts/src/legal-documents.ts` y la cuenta guarda la última decisión sobre cada
 uno, con versión y fecha. El historial de decisiones y los demás textos quedan solo en el
 respaldo.
@@ -434,7 +435,8 @@ historial) y publicando juntos API, panel y APK: una APK anterior pide los texto
 sigue funcionando mientras no cambien; el panel anterior intenta usar rutas que ya no existen.
 La reversión manual recupera las dos tablas, publica los textos del código y reconstruye la
 última decisión de cada cuenta. El SQL no repite los textos: se cargan antes, en la misma
-sesión, con el código de la versión que aplicó `0080`:
+sesión, con un código que tenga todas las versiones que alguien haya aceptado (las vigentes y
+las de `legal-documents-previous.ts`):
 
 ```bash
 { bun packages/db/scripts/legal-documents-sql.ts

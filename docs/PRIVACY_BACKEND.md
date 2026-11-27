@@ -58,8 +58,9 @@ descarta la sugerencia.
 ## Cambiar un texto
 
 Un texto nuevo es una versión nueva en `legal-documents.ts`: sube `version`, usa `id` y
-`publishedAt` nuevos y conserva en `legalDocumentIdentities` la identidad de la anterior, para
-seguir mostrando quién la aceptó. Actualice la prueba `packages/db/src/legal-documents.test.ts`
+`publishedAt` nuevos, mueve el texto anterior sin cambios a `legal-documents-previous.ts` (no
+va en la APK) y añade su identidad a `legalDocumentIdentities`, para seguir mostrando quién lo
+aceptó. Actualice la prueba `packages/db/src/legal-documents.test.ts`
 (las huellas de la versión 1 y la migración `0080` no cambian). La API pedirá la nueva versión
 a todas las cuentas, así que la API y la APK deben publicarse a la vez: una app anterior envía
 identificadores que ya no valen.

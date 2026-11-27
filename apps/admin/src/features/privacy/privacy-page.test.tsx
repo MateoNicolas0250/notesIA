@@ -20,7 +20,8 @@ test("privacidad es de solo lectura y muestra los textos incluidos sin pedirlos 
     "Política de privacidad",
     "Consentimiento de IA",
   ]);
-  for (const row of rows) expect(within(row).getByText("v1")).toBeInTheDocument();
+  for (const [index, version] of ["v1", "v2", "v2"].entries())
+    expect(within(rows[index] as HTMLElement).getByText(version)).toBeInTheDocument();
 
   const first = rows[0] as HTMLElement;
   await user.click(within(first).getByRole("button", { name: "Abrir acciones" }));

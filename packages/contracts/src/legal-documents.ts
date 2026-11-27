@@ -1,9 +1,10 @@
-// Textos legales de NotesIA, fijos en el código. Es la única copia: va dentro de la APK y la usan
-// también la API y el panel. Los de la versión 1 son los que estaban publicados.
+// Textos legales vigentes de NotesIA, fijos en el código. Van dentro de la APK y los usan también
+// la API y el panel. La versión 1 de cada uno es la que estaba publicada.
 //
-// Para cambiar un texto: súbele la versión, dale un `id` y una `publishedAt` nuevos y conserva en
-// `legalDocumentIdentities` la identidad de la versión anterior, para seguir mostrando quién la
-// aceptó. La API pedirá aceptar la nueva, así que la APK y la API se publican a la vez.
+// Para cambiar un texto: súbele la versión, dale un `id` y una `publishedAt` nuevos, mueve el
+// texto anterior a legal-documents-previous.ts y añade su identidad a `legalDocumentIdentities`,
+// para seguir mostrando quién lo aceptó. La API pedirá aceptar la nueva, así que la APK y la API
+// se publican a la vez.
 // La prueba packages/db/src/legal-documents.test.ts fija el contenido de cada versión.
 
 export type LegalDocumentType = "terms" | "privacy" | "ai";
@@ -20,13 +21,13 @@ export type LegalDocument = Readonly<{
 /** La versión vigente de cada documento, ordenadas por tipo. */
 export const legalDocuments: readonly LegalDocument[] = [
   {
-    id: "92dffa9e-bfaf-48c8-91a7-caca4a9b8dca",
+    id: "9dfc0573-0391-4eb3-b019-c9aca696b60f",
     type: "ai",
-    version: 1,
+    version: 2,
     language: "es",
-    publishedAt: "2026-09-27T00:38:29.155752+00:00",
+    publishedAt: "2026-11-27T15:35:39.051656+00:00",
     content: `CONSENTIMIENTO PARA EL USO DE INTELIGENCIA ARTIFICIAL EN NOTESIA
-Versión 1 · Vigente desde 26 de septiembre de 2026
+Versión 2 · Vigente desde 27 de noviembre de 2026
 
 Este documento explica cómo NotesIA usa inteligencia artificial (IA) y qué datos tuyos intervienen. Complementa la Política de privacidad y se rige por la Ley Orgánica de Protección de Datos Personales del Ecuador (LOPDP). Responsable: Universidad Estatal de Bolívar (UEB), info@ueb.edu.ec.
 
@@ -45,11 +46,9 @@ La IA solo propone. Nada se guarda ni se cambia hasta que confirmas cada propues
 Antes de enviar tus mensajes, NotesIA oculta los correos, teléfonos y enlaces que escribas. No se envían tu contraseña ni el correo de tu cuenta.
 El dictado por voz lo convierte en texto el servicio de voz de tu teléfono (por ejemplo, el de Google en Android), según sus propias condiciones.
 
-4. PROVEEDORES DE IA
-Tus datos se procesan con el proveedor configurado para cada función:
-• Anthropic (Estados Unidos).
-• DeepSeek (República Popular China).
-Esto implica una transferencia internacional de datos. Los proveedores los procesan para generar la respuesta, según sus condiciones de uso por API. NotesIA no vende tus datos ni los usa para publicidad.
+4. PROVEEDOR DE IA
+Tus datos se procesan con Anthropic (Estados Unidos).
+Esto implica una transferencia internacional de datos. El proveedor los procesa para generar la respuesta, según sus condiciones de uso por API. NotesIA no vende tus datos ni los usa para publicidad.
 
 5. CONVERSACIONES GUARDADAS
 • Tus conversaciones con el asistente se guardan en nuestros servidores, no en tu teléfono.
@@ -70,13 +69,13 @@ Puedes pedir acceso, rectificación, eliminación u oposición al tratamiento de
 Al registrarte aceptas este documento junto con los Términos y la Política de privacidad. Si publicamos una versión nueva, te pediremos aceptarla otra vez antes de seguir usando la app.`,
   },
   {
-    id: "79d07638-e342-49d2-8f6f-7e7ae22cb984",
+    id: "9fb89880-3305-476a-9d11-b6aa2d27196a",
     type: "privacy",
-    version: 1,
+    version: 2,
     language: "es",
-    publishedAt: "2026-09-26T02:53:05.345017+00:00",
+    publishedAt: "2026-11-27T15:35:39.051656+00:00",
     content: `POLÍTICA DE PRIVACIDAD DE NOTESIA
-Versión 1 · Vigente desde 25 de septiembre de 2026
+Versión 2 · Vigente desde 27 de noviembre de 2026
 
 Esta política explica cómo NotesIA trata tus datos personales, conforme a la Ley Orgánica de Protección de Datos Personales del Ecuador (LOPDP) y su Reglamento. Léela antes de aceptar.
 
@@ -88,7 +87,7 @@ Correo para protección de datos: info@ueb.edu.ec
 
 2. QUÉ DATOS TRATAMOS
 a) Cuenta: nombre, correo electrónico, contraseña (guardada solo como huella cifrada, nunca en texto plano), avatar elegido, idioma y zona horaria.
-b) Planificación: actividades, subtareas, prioridades, fechas límite, tiempos estimados, progreso, estados, eventos fijos, disponibilidad, planes de estudio y tiempo registrado.
+b) Planificación: actividades, subtareas, prioridades, fechas límite, tiempos estimados, progreso, estados, eventos fijos, disponibilidad y planes de estudio.
 c) Avisos: tus preferencias de notificación y, si activas los avisos en el teléfono, un identificador del dispositivo que guardamos cifrado.
 d) Uso de IA (solo si das el consentimiento de IA): los textos que envías al asistente y las sugerencias que devuelve.
 e) Datos técnicos de seguridad: sesiones, fechas de acceso y registros necesarios para proteger la cuenta y detectar abusos.
@@ -114,14 +113,14 @@ Solo con proveedores que necesitamos para prestar el servicio, que actúan como 
 - Servidor de alojamiento de la aplicación y la base de datos, ubicado en Brasil (Hostinger).
 - Brevo (Francia, Unión Europea): envío de correos de verificación y recuperación de cuenta.
 - Google Firebase Cloud Messaging (Estados Unidos): entrega de avisos al teléfono, solo si los activas. No recibe el contenido de tus actividades.
-- Proveedores de inteligencia artificial OpenAI y Anthropic (Estados Unidos): solo si das el consentimiento de IA y solo con el texto que envías al asistente.
+- Proveedor de inteligencia artificial Anthropic (Estados Unidos): solo si das el consentimiento de IA y solo con el texto que envías al asistente.
 Algunas de estas transferencias son internacionales. Se realizan con tu consentimiento y con las garantías de seguridad exigidas por la LOPDP (arts. 55 a 57) y la normativa de la Superintendencia de Protección de Datos Personales. No compartimos tus datos con otros terceros salvo por orden de autoridad competente.
 
 7. CUÁNTO TIEMPO LOS CONSERVAMOS
 Mientras tu cuenta esté activa. Si solicitas eliminar tu cuenta, tus datos se borran al terminar el período de gracia que se te indica al solicitarlo, salvo registros mínimos que la ley obligue a conservar, que se guardan de forma seudonimizada y solo por el tiempo exigido.
 
 8. SEGURIDAD
-Usamos conexión cifrada (HTTPS), contraseñas protegidas con Argon2, cifrado de claves e identificadores sensibles, verificación en dos pasos para administradores y control de acceso por usuario. Si ocurre una vulneración que ponga en riesgo tus derechos, te avisaremos en un término de tres días y notificaremos a la Autoridad en un término de cinco días (arts. 43 y 46 de la LOPDP).
+Usamos conexión cifrada (HTTPS), contraseñas protegidas con Argon2, cifrado de claves e identificadores sensibles y control de acceso por usuario. Si ocurre una vulneración que ponga en riesgo tus derechos, te avisaremos en un término de tres días y notificaremos a la Autoridad en un término de cinco días (arts. 43 y 46 de la LOPDP).
 
 9. TUS DERECHOS
 Puedes ejercer en cualquier momento y gratuitamente tus derechos de información, acceso, rectificación y actualización, eliminación, oposición, portabilidad, suspensión del tratamiento y a no ser objeto de decisiones basadas únicamente en valoraciones automatizadas (arts. 12 a 21 de la LOPDP).
@@ -201,4 +200,9 @@ Estos Términos se rigen por las leyes de la República del Ecuador. Cualquier c
 /** Qué texto es cada versión aceptada, sin su contenido. Incluye las versiones anteriores. */
 export const legalDocumentIdentities: ReadonlyArray<
   Pick<LegalDocument, "id" | "type" | "version" | "language">
-> = legalDocuments.map(({ id, type, version, language }) => ({ id, type, version, language }));
+> = [
+  ...legalDocuments.map(({ id, type, version, language }) => ({ id, type, version, language })),
+  // Versiones anteriores: su texto está en legal-documents-previous.ts.
+  { id: "92dffa9e-bfaf-48c8-91a7-caca4a9b8dca", type: "ai", version: 1, language: "es" },
+  { id: "79d07638-e342-49d2-8f6f-7e7ae22cb984", type: "privacy", version: 1, language: "es" },
+];

@@ -1,6 +1,7 @@
 // Escribe el SQL que carga los textos legales del código en una tabla temporal de la sesión.
 // Solo lo usa la reversión de 0080, que así no repite los textos. Ver docs/LOCAL_DEVELOPMENT.md.
 import { legalDocuments } from "../../contracts/src/legal-documents";
+import { previousLegalDocuments } from "../../contracts/src/legal-documents-previous";
 
 const quote = (value: string) => {
   const tag = "$texto_legal$";
@@ -9,7 +10,8 @@ const quote = (value: string) => {
 };
 
 export function legalDocumentsStagingSql() {
-  const rows = legalDocuments.map(
+  // También las versiones anteriores: hay cuentas cuya última decisión es sobre una de ellas.
+  const rows = [...previousLegalDocuments, ...legalDocuments].map(
     ({ id, type, version, language, content, publishedAt }) =>
       `(${[id, type].map(quote).join(", ")}, ${version}, ${[language, content, publishedAt]
         .map(quote)

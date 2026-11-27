@@ -7,6 +7,7 @@ import { Client, Pool } from "pg";
 import { createApp } from "../../../apps/api/src/app";
 import { createRiskReassessment } from "../../../apps/worker/src/risk-reassessment";
 import { calendarEventUpdateSchema } from "../../contracts/src/index";
+import { legalDocuments } from "../../contracts/src/legal-documents";
 import { calculateAvailability } from "../../domain/src/availability";
 import { remainingWorkMinutes } from "../../domain/src/planning";
 import { localDayBounds, shiftLocalDate } from "../../domain/src/time";
@@ -3167,6 +3168,49 @@ test(
 );
 
 test(
+  "quien aceptó la versión 1 conserva su constancia y debe aceptar las nuevas",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db);
+      const user = consentUser(5);
+      await db.query(
+        `update autenticacion.usuarios set terminos_version = 1, terminos_aceptados_en = now(),
+           privacidad_version = 1, privacidad_aceptada_en = now(), consentimiento_ia_version = 1,
+           consentimiento_ia_decision = 'accepted', consentimiento_ia_en = now()
+         where id = $1`,
+        [user],
+      );
+      await withApplicationPool(db, async (pool) => {
+        const privacy = createPrivacyRepository(pool);
+        const accepted = async () =>
+          (await privacy.currentConsents(user)).map((consent) => [
+            consent.type,
+            consent.version,
+            consent.documentId,
+          ]);
+        const ids = (type: "terms" | "privacy" | "ai") => legalDocument(type).id;
+        expect(await accepted()).toEqual([
+          ["ai", 1, ids("ai")],
+          ["privacy", 1, ids("privacy")],
+          ["terms", 1, ids("terms")],
+        ]);
+        expect(await privacy.missingRequired(user, "es")).toBe(true);
+        // La versión anterior ya no se puede aceptar.
+        expect(await privacy.accept(user, ids("privacy"))).toBeNull();
+        for (const document of legalDocuments)
+          if (document.version === 2) await privacy.accept(user, document.id);
+        expect(await privacy.missingRequired(user, "es")).toBe(false);
+        expect((await accepted()).map(([type, version]) => [type, version])).toEqual([
+          ["ai", 2],
+          ["privacy", 2],
+          ["terms", 1],
+        ]);
+      });
+    }),
+  TIMEOUT_MS,
+);
+
+test(
   "las decisiones que escribe la aplicación respetan la forma de las columnas",
   () =>
     withSeededBaseline(async (db) => {
@@ -3176,8 +3220,11 @@ test(
         const user = consentUser(5);
         expect(await privacy.accept(user, "d0000000-0000-4000-8000-000000000001")).toBeNull();
         expect((await privacy.revokeAi(user))?.decision).toBeUndefined();
-        const first = await privacy.accept(user, legalDocument("ai").id);
-        expect(await privacy.accept(user, legalDocument("ai").id)).toEqual(first);
+        const current = (type: string) =>
+          legalDocuments.find((document) => document.type === type)?.id as string;
+        const first = await privacy.accept(user, current("ai"));
+        expect(first).toMatchObject({ documentId: current("ai"), decision: "accepted" });
+        expect(await privacy.accept(user, current("ai"))).toEqual(first);
         for (const assignment of [
           "terminos_version = 1",
           "privacidad_aceptada_en = now()",

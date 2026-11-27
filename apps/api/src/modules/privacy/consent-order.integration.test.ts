@@ -93,9 +93,16 @@ test("the last decision wins, repeating one keeps its date and AI can be accepte
   expect((await privacy.accept(userId, documentId))?.decision).toBe("accepted");
   expect(await ai.hasCurrentConsent(userId)).toBe(true);
 
-  // Aceptar otra versión no vale para la vigente.
+  // Aceptar la versión anterior no vale para la vigente, pero queda constancia de cuál fue.
   await seed.query(
-    "UPDATE autenticacion.usuarios SET consentimiento_ia_version = 2 WHERE id = $1",
+    "UPDATE autenticacion.usuarios SET consentimiento_ia_version = 1 WHERE id = $1",
+    [userId],
+  );
+  expect(await ai.hasCurrentConsent(userId)).toBe(false);
+  expect(await privacy.currentConsents(userId)).toMatchObject([{ type: "ai", version: 1 }]);
+  // Una versión que no existe no se muestra.
+  await seed.query(
+    "UPDATE autenticacion.usuarios SET consentimiento_ia_version = 99 WHERE id = $1",
     [userId],
   );
   expect(await ai.hasCurrentConsent(userId)).toBe(false);

@@ -1162,7 +1162,7 @@ test("only an administrator reaches the panel and old document actions keep thei
       id: document(type).id,
       documentId: document(type).id,
       type,
-      version: 1,
+      version: document(type).version,
       language: "es",
       decision: type === "ai" ? "revoked" : "accepted",
       recordedAt: "string",
@@ -1432,7 +1432,14 @@ test("sign up requires the current terms and a new version blocks the app until 
      FROM autenticacion.usuarios WHERE correo = $1`,
     [email],
   );
-  expect(recorded.rows).toEqual([{ terms: 1, privacy: 1, ai: 1, decision: "accepted" }]);
+  expect(recorded.rows).toEqual([
+    {
+      terms: document("terms").version,
+      privacy: document("privacy").version,
+      ai: document("ai").version,
+      decision: "accepted",
+    },
+  ]);
   // Aceptado todo, la API deja pasar (la ruta no existe en esta app de prueba).
   expect((await app.request("/v1/activities", { headers: { cookie } })).status).toBe(404);
 

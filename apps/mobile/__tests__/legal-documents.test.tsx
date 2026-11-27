@@ -57,10 +57,15 @@ test("marca como aceptado solo el documento incluido que la cuenta aceptó", asy
   queries({
     isPending: false,
     isError: false,
-    data: [decision("terms", "accepted"), decision("ai", "revoked")],
+    data: [
+      decision("terms", "accepted"),
+      decision("ai", "revoked"),
+      // Quien aceptó la privacidad anterior (versión 1) todavía no aceptó la vigente.
+      { documentId: "79d07638-e342-49d2-8f6f-7e7ae22cb984", decision: "accepted" },
+    ],
   });
   await screenWithPaper();
 
   expect(screen.getAllByText("Versión 1 · aceptada")).toHaveLength(1);
-  expect(screen.getAllByText("Versión 1 · pendiente")).toHaveLength(2);
+  expect(screen.getAllByText("Versión 2 · pendiente")).toHaveLength(2);
 });
