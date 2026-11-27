@@ -17,14 +17,20 @@ import {
 import { createSubtask } from "@/core/api/subtasks";
 import { kindLabel } from "@/shared/activity-kinds";
 
+/** Un UUID fijo por paso: el de la propuesta con su último byte combinado con la posición. */
+const stepId = (actionId: string, index: number) =>
+  actionId.slice(0, -2) +
+  (Number.parseInt(actionId.slice(-2), 16) ^ (index + 1)).toString(16).padStart(2, "0");
+
 /**
  * Aplica una propuesta confirmada con las mismas rutas de la app: así valen las
- * validaciones, la versión vigente y la cola sin conexión de siempre.
+ * validaciones, la versión vigente y la cola sin conexión de siempre. Lo que se
+ * crea toma su id de la propuesta: reintentar no lo crea dos veces.
  */
-export async function applyAssistantAction(action: AssistantAction) {
+export async function applyAssistantAction(action: AssistantAction, actionId: string) {
   switch (action.type) {
     case "create_activity":
-      return createActivity({ id: uuidv4(), ...action.activity });
+      return createActivity({ id: actionId, ...action.activity });
     case "update_activity": {
       const current = await getActivity(action.activityId);
       return updateActivity(action.activityId, {
@@ -57,11 +63,11 @@ export async function applyAssistantAction(action: AssistantAction) {
       return deleteActivity(action.activityId, current.version, uuidv4());
     }
     case "create_subtasks":
-      for (const subtask of action.subtasks)
-        await createSubtask(action.activityId, { id: uuidv4(), ...subtask });
+      for (const [index, subtask] of action.subtasks.entries())
+        await createSubtask(action.activityId, { id: stepId(actionId, index), ...subtask });
       return;
     case "create_event":
-      return createCalendarEvent({ id: uuidv4(), ...action.event });
+      return createCalendarEvent({ id: actionId, ...action.event });
     case "update_event": {
       const current = await getCalendarEvent(action.eventId);
       return updateCalendarEvent(action.eventId, {

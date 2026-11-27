@@ -456,7 +456,7 @@ function ActionCard({ messageId, item }: { messageId: string; item: ChatAction }
   const confirm = async () => {
     updateChatAction(messageId, item.id, { state: "applying", error: undefined });
     try {
-      await applyAssistantAction(item.action);
+      await applyAssistantAction(item.action, item.id);
       updateChatAction(messageId, item.id, { state: "applied" });
       void reportAssistantAction(item.id, "applied").catch(() => undefined);
     } catch (error) {

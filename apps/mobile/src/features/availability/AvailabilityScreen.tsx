@@ -6,7 +6,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { ActivityIndicator, Divider, Text, useTheme } from "react-native-paper";
-import { v4 as uuidv4 } from "uuid";
 import type { z } from "zod";
 import {
   createAvailabilityRule,
@@ -76,9 +75,9 @@ export function AvailabilityScreen() {
           rules={rules.data.items.filter((rule) => !rule.archivedAt)}
           preferences={preferences.data}
           onSaving={() => setResult(null)}
-          onSaved={(error) => {
+          onSaved={(error, reloaded) => {
             setResult({ error });
-            setGeneration((value) => value + 1);
+            if (reloaded) setGeneration((value) => value + 1);
           }}
         />
       )}
@@ -117,7 +116,7 @@ function ScheduleForm({
   rules: Rule[];
   preferences: Preferences;
   onSaving(): void;
-  onSaved(error?: unknown): void;
+  onSaved(error: unknown, reloaded: boolean): void;
 }) {
   const theme = useTheme();
   const queryClient = useQueryClient();
@@ -149,8 +148,11 @@ function ScheduleForm({
         for (const slot of slots) {
           const { startMinute, endMinute } = toMinutes(slot.start, slot.end);
           if (!slot.rule) {
+            // El id es el de la franja del formulario: reintentar no la crea otra vez. Se marca
+            // como conservada para no archivarla si ya aparece entre las guardadas.
+            kept.add(slot.key);
             await createAvailabilityRule({
-              id: uuidv4(),
+              id: slot.key,
               weekday: index + 1,
               startMinute,
               endMinute,
@@ -184,10 +186,16 @@ function ScheduleForm({
         queryClient.setQueryData(["preferences"], updated);
       }
     },
-    // Aunque falle a mitad, se recarga lo guardado para no duplicar horarios al reintentar.
+    // Aunque falle a mitad, se recarga lo guardado. Si no se puede, el formulario se conserva
+    // con los mismos ids para reintentar.
     onSettled: async (_data, error) => {
-      await queryClient.invalidateQueries({ queryKey: ["availability-rules"] });
-      onSaved(error ?? undefined);
+      let reloaded = true;
+      await queryClient
+        .invalidateQueries({ queryKey: ["availability-rules"] }, { throwOnError: true })
+        .catch(() => {
+          reloaded = false;
+        });
+      onSaved(error ?? undefined, reloaded);
     },
   });
 
