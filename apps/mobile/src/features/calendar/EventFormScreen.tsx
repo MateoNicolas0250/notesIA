@@ -189,17 +189,24 @@ function EventForm({
         });
       }
       let first: CalendarEvent | undefined;
+      // Sin conexión cada alta queda en la cola y lanza: se encolan todas antes de avisarlo.
+      let queued: OfflineQueuedError | null = null;
       for (const [index, days] of weeks.entries()) {
-        const created = await createCalendarEvent(
-          calendarEventCreateSchema.parse({
-            ...fields,
-            startsAt: toUtc(shiftLocal(values.startsLocal, days), values.timeZone),
-            endsAt: toUtc(shiftLocal(values.endsLocal, days), values.timeZone),
-            id: ids[index],
-          }),
-        );
-        first ??= created;
+        const week = calendarEventCreateSchema.parse({
+          ...fields,
+          startsAt: toUtc(shiftLocal(values.startsLocal, days), values.timeZone),
+          endsAt: toUtc(shiftLocal(values.endsLocal, days), values.timeZone),
+          id: ids[index],
+        });
+        try {
+          const created = await createCalendarEvent(week);
+          first ??= created;
+        } catch (error) {
+          if (!(error instanceof OfflineQueuedError)) throw error;
+          queued = error;
+        }
       }
+      if (queued) throw queued;
       if (!first) throw new Error("No se pudo guardar la hora ocupada.");
       return first;
     },
