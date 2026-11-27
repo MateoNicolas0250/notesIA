@@ -203,7 +203,7 @@ test("an authenticated administrator can open every functional section", async (
       await route.fulfill({
         json: [
           {
-            useCase: "extract_activity",
+            useCase: "assistant_chat",
             provider: "openai",
             modelId: "gpt-5-mini-2026-08-01",
             timeoutMs: 10000,
@@ -211,7 +211,6 @@ test("an authenticated administrator can open every functional section", async (
             dailyBudgetTokens: 100000,
             inputPriceUsdPerMillion: "0.25",
             outputPriceUsdPerMillion: "2.00",
-            alternate: null,
             enabled: false,
           },
         ],
@@ -223,11 +222,9 @@ test("an authenticated administrator can open every functional section", async (
         json: {
           from: url.searchParams.get("from"),
           through: url.searchParams.get("through"),
-          fallbacks: [],
-          transitions: [],
           items: [
             {
-              useCase: "extract_activity",
+              useCase: "assistant_chat",
               provider: "openai",
               status: "success",
               requests: 2,

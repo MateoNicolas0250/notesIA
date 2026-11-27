@@ -323,43 +323,41 @@ CREATE INDEX evaluaciones_riesgo_actividad_reciente_idx
 CREATE INDEX evaluaciones_riesgo_usuario_nivel_idx
   ON evaluaciones_riesgo (usuario_id, nivel, evaluado_en DESC);
 
-CREATE TABLE configuraciones_proveedor_ia (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  proveedor proveedor_ia NOT NULL,
-  nombre varchar(120) NOT NULL,
-  url_base text,
-  ref_secreto_credencial text NOT NULL,
-  modelos_permitidos jsonb NOT NULL DEFAULT '[]'::jsonb,
+-- Una fila por proveedor (`tipo` provider) y por caso de uso (`tipo` use). Cada uso apunta a la
+-- fila de su proveedor; la clave se guarda cifrada y ligada al nombre del proveedor.
+CREATE TABLE configuracion_ia (
+  clave text PRIMARY KEY,
+  tipo text NOT NULL CHECK (tipo IN ('provider', 'use')),
+  id uuid UNIQUE,
+  clave_cifrada bytea,
+  proveedor_clave text REFERENCES configuracion_ia(clave),
+  modelo_id text,
+  tiempo_limite_ms integer,
+  maximo_salida_tokens integer,
+  presupuesto_diario_tokens integer,
+  precio_entrada_usd_millon numeric(12,6),
+  precio_salida_usd_millon numeric(12,6),
   habilitado boolean NOT NULL DEFAULT false,
-  creado_por uuid REFERENCES usuarios(id) ON DELETE SET NULL,
-  actualizado_por uuid REFERENCES usuarios(id) ON DELETE SET NULL,
-  ultima_prueba_en timestamptz,
-  estado_ultima_prueba varchar(40),
-  creado_en timestamptz NOT NULL DEFAULT now(),
   actualizado_en timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (proveedor, nombre)
-);
-
-CREATE TABLE rutas_caso_uso_ia (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  caso_uso caso_uso_ia NOT NULL UNIQUE,
-  configuracion_proveedor_id uuid NOT NULL REFERENCES configuraciones_proveedor_ia(id) ON DELETE RESTRICT,
-  modelo_id varchar(160) NOT NULL,
-  configuracion_proveedor_respaldo_id uuid REFERENCES configuraciones_proveedor_ia(id) ON DELETE SET NULL,
-  modelo_respaldo_id varchar(160),
-  temperatura numeric(3,2) NOT NULL DEFAULT 0.20 CHECK (temperatura BETWEEN 0 AND 2),
-  tokens_salida_max integer NOT NULL DEFAULT 800 CHECK (tokens_salida_max BETWEEN 32 AND 32768),
-  tiempo_espera_ms integer NOT NULL DEFAULT 15000 CHECK (tiempo_espera_ms BETWEEN 1000 AND 120000),
-  presupuesto_diario_micros bigint CHECK (presupuesto_diario_micros IS NULL OR presupuesto_diario_micros >= 0),
-  version_prompt varchar(60) NOT NULL,
-  habilitado boolean NOT NULL DEFAULT false,
-  actualizado_por uuid REFERENCES usuarios(id) ON DELETE SET NULL,
-  actualizado_en timestamptz NOT NULL DEFAULT now(),
-  CHECK (
-    (configuracion_proveedor_respaldo_id IS NULL AND modelo_respaldo_id IS NULL)
-    OR
-    (configuracion_proveedor_respaldo_id IS NOT NULL AND modelo_respaldo_id IS NOT NULL)
-  )
+  CHECK (tipo <> 'provider' OR (
+    clave IN ('openai', 'anthropic', 'deepseek')
+    AND num_nonnulls(id, clave_cifrada) = 2
+    AND num_nonnulls(proveedor_clave, modelo_id, tiempo_limite_ms, maximo_salida_tokens,
+      presupuesto_diario_tokens, precio_entrada_usd_millon, precio_salida_usd_millon) = 0
+  )),
+  CHECK (tipo <> 'use' OR (
+    clave IN ('assistant_chat', 'onboarding_setup')
+    AND num_nonnulls(id, clave_cifrada) = 0
+    AND num_nulls(proveedor_clave, modelo_id, tiempo_limite_ms, maximo_salida_tokens,
+      presupuesto_diario_tokens) = 0
+    AND proveedor_clave IN ('openai', 'anthropic', 'deepseek')
+    AND length(trim(modelo_id)) BETWEEN 3 AND 120
+    AND tiempo_limite_ms BETWEEN 1000 AND 30000
+    AND maximo_salida_tokens BETWEEN 64 AND 2048
+    AND presupuesto_diario_tokens BETWEEN 100 AND 10000000
+    AND coalesce(precio_entrada_usd_millon >= 0, true)
+    AND coalesce(precio_salida_usd_millon >= 0, true)
+  ))
 );
 
 CREATE TABLE recomendaciones_ia (
@@ -369,7 +367,7 @@ CREATE TABLE recomendaciones_ia (
   plan_id uuid REFERENCES planes(id) ON DELETE CASCADE,
   caso_uso caso_uso_ia NOT NULL,
   estado estado_recomendacion NOT NULL DEFAULT 'pending',
-  configuracion_proveedor_id uuid REFERENCES configuraciones_proveedor_ia(id) ON DELETE SET NULL,
+  configuracion_proveedor_id uuid REFERENCES configuracion_ia(id) ON DELETE SET NULL,
   modelo_id varchar(160),
   version_prompt varchar(60) NOT NULL,
   hash_entrada char(64) NOT NULL,
@@ -414,7 +412,6 @@ CREATE TABLE registros_uso_ia (
   latencia_ms integer CHECK (latencia_ms IS NULL OR latencia_ms >= 0),
   exitoso boolean NOT NULL,
   codigo_error varchar(80),
-  uso_respaldo boolean NOT NULL DEFAULT false,
   creado_en timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX registros_uso_ia_creado_idx
@@ -628,14 +625,6 @@ FOR EACH ROW EXECUTE FUNCTION establecer_actualizado_en_y_version('plain');
 CREATE TRIGGER bloques_plan_actualizado_trg
 BEFORE UPDATE ON bloques_plan
 FOR EACH ROW EXECUTE FUNCTION establecer_actualizado_en_y_version('versioned');
-
-CREATE TRIGGER configuraciones_proveedor_ia_actualizado_trg
-BEFORE UPDATE ON configuraciones_proveedor_ia
-FOR EACH ROW EXECUTE FUNCTION establecer_actualizado_en_y_version('plain');
-
-CREATE TRIGGER rutas_caso_uso_ia_actualizado_trg
-BEFORE UPDATE ON rutas_caso_uso_ia
-FOR EACH ROW EXECUTE FUNCTION establecer_actualizado_en_y_version('plain');
 
 CREATE TRIGGER notificaciones_actualizado_trg
 BEFORE UPDATE ON notificaciones

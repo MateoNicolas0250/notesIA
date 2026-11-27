@@ -6,7 +6,6 @@ import {
   databaseTargetIdentitySql,
 } from "@notesia/db";
 import { Pool } from "pg";
-import { aiCases } from "./modules/ai/cases";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is required for security integration tests");
@@ -33,8 +32,8 @@ const adminRoutes: Route[] = [
   route("GET", "/v1/admin/ai/providers"),
   route("PUT", "/v1/admin/ai/providers/openai"),
   route("GET", "/v1/admin/ai/routes"),
-  route("PUT", "/v1/admin/ai/routes/extract_activity"),
-  route("POST", "/v1/admin/ai/routes/extract_activity/test"),
+  route("PUT", "/v1/admin/ai/routes/assistant_chat"),
+  route("POST", "/v1/admin/ai/routes/assistant_chat/test"),
   route("GET", "/v1/admin/users"),
   route("PUT", `/v1/admin/users/${id}/suspension`),
   route("GET", "/v1/admin/roles"),
@@ -101,12 +100,17 @@ const privateRoutes: Route[] = [
   ...["apply", "reject"].map((action) => route("POST", `/v1/plans/${id}/${action}`)),
   route("GET", "/v1/notifications"),
   route("POST", `/v1/notifications/${id}/read`),
-  ...Object.keys(aiCases).map((useCase) => route("POST", `/v1/ai/${useCase}/suggestions`)),
+  route("GET", "/v1/ai/assistant/suggestions"),
+  route("GET", "/v1/ai/assistant/session"),
+  route("POST", "/v1/ai/assistant/session/new"),
+  route("PUT", `/v1/ai/assistant/session/actions/${id}`),
+  route("POST", "/v1/ai/assistant/turns"),
+  route("POST", "/v1/ai/onboarding/turns"),
   ...adminRoutes,
 ];
 
-// Tareas repetidas, «Un día diferente», historial de actividades y control de tiempo: sus rutas
-// se retiraron.
+// Tareas repetidas, «Un día diferente», historial de actividades, control de tiempo, las
+// sugerencias editables y los casos de IA sin pantalla: sus rutas se retiraron.
 const retiredRoutes: Route[] = [
   route("GET", `/v1/activities/${id}/history`),
   route("GET", "/v1/time-entries"),
@@ -120,6 +124,19 @@ const retiredRoutes: Route[] = [
   route("POST", "/v1/activity-series"),
   route("GET", "/v1/availability-exceptions?from=2026-10-05&through=2026-10-12"),
   route("PUT", `/v1/availability-exceptions/${date}`),
+  ...[
+    "extract_activity",
+    "estimate_duration",
+    "explain_risk",
+    "explain_replan",
+    "propose_subtasks",
+    "assistant_chat",
+    "onboarding_setup",
+  ].map((useCase) => route("POST", `/v1/ai/${useCase}/suggestions`)),
+  route("GET", "/v1/admin/assistant-suggestions"),
+  route("POST", "/v1/admin/assistant-suggestions"),
+  route("PATCH", `/v1/admin/assistant-suggestions/${id}`),
+  route("DELETE", `/v1/admin/assistant-suggestions/${id}`),
 ];
 
 let processHandle: ReturnType<typeof Bun.spawn> | null = null;
@@ -268,7 +285,7 @@ afterAll(async () => {
 });
 
 test("every private route rejects a request without a session", async () => {
-  expect(privateRoutes.length).toBeGreaterThan(78);
+  expect(privateRoutes.length).toBeGreaterThan(77);
   for (const item of privateRoutes) {
     const result = await request(item);
     expect([item.method, item.path, result.status, result.body.code]).toEqual([

@@ -347,8 +347,8 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
     },
     /** Solo las acciones del panel: las de eliminación de cuentas no tienen actor. */
     async listAudit(cursor: { recordedAt: string; id: string } | null) {
-      // Documentos y proveedores salen de `detalle` (sus datos no cambian). Sugerencias y
-      // avisos se leen de su tabla: la pantalla muestra su estado actual.
+      // Documentos, proveedores y sugerencias salen de `detalle`: lo guardado al hacer la acción
+      // (las sugerencias editables ya no existen). Los avisos se leen de su tabla.
       const result = await pool.query<AdminAudit>(
         `SELECT a.id, a.actor_id AS "actorId", a.accion AS action,
            a.objetivo_id AS "targetId", a.registrado_en AS "recordedAt",
@@ -356,13 +356,12 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
            a.detalle ->> 'type' AS "documentType",
            (a.detalle ->> 'version')::integer AS "documentVersion",
            a.detalle ->> 'provider' AS "provider",
-           suggestion.texto AS "suggestion", announcement.titulo AS "announcement",
+           a.detalle ->> 'text' AS "suggestion", announcement.titulo AS "announcement",
            to_char(a.registrado_en AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
              AS "cursorRecordedAt"
          FROM dominio.auditoria a
          LEFT JOIN autenticacion.usuarios actor ON actor.id = a.actor_id
          LEFT JOIN autenticacion.usuarios target ON target.id = a.objetivo_id
-         LEFT JOIN dominio.sugerencias_asistente suggestion ON suggestion.id = a.objetivo_id
          LEFT JOIN dominio.anuncios announcement ON announcement.id = a.objetivo_id
          WHERE a.categoria = 'admin'
            AND ($1::timestamptz IS NULL OR (a.registrado_en, a.id) < ($1, $2::uuid))

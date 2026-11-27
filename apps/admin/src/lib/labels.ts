@@ -60,13 +60,5 @@ export const usageStatusLabels: Record<AdminAiUsage["items"][number]["status"], 
   unknown: "Desconocido",
 };
 
-export const fallbackReasonLabels: Record<string, string> = {
-  not_configured: "sin configurar",
-  rate_limited: "límite de solicitudes",
-  budget_exhausted: "presupuesto agotado",
-  invalid_output: "respuesta no válida",
-  provider_unavailable: "proveedor no disponible",
-};
-
 export const label = <T extends Record<string, string>>(labels: T, value: string) =>
   (labels as Record<string, string>)[value] ?? value;

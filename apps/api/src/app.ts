@@ -10,7 +10,6 @@ import type {
   AiRepository,
   AnnouncementRepository,
   AssistantSessionRepository,
-  AssistantSuggestionRepository,
   AvailabilityRepository,
   CalendarEventRepository,
   IdempotencyRepository,
@@ -119,7 +118,6 @@ type AdminDependencies = {
   } | null>;
   admin: AdminRepository;
   reports?: ReportRepository;
-  suggestions?: AssistantSuggestionRepository;
   announcements?: AnnouncementRepository;
   rateLimiter: AdminRateLimiter;
   verifyPassword(headers: Headers, password: string): Promise<boolean>;
@@ -134,7 +132,6 @@ type AiDependencies = {
   gateway: AiGateway;
   context: AiContextRepository;
   sessions?: AssistantSessionRepository;
-  suggestions?: AssistantSuggestionRepository;
 };
 type AccountExportDependencies = {
   getSession(headers: Headers): Promise<Session | null>;

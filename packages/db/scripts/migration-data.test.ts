@@ -10,9 +10,13 @@ import { calculateAvailability } from "../../domain/src/availability";
 import { remainingWorkMinutes } from "../../domain/src/planning";
 import { localDayBounds, shiftLocalDate } from "../../domain/src/time";
 import { createActivityRepository } from "../src/activity-repository";
+import { createAdminRepository } from "../src/admin-repository";
+import { createAiRepository } from "../src/ai-repository";
 import { createCalendarEventRepository } from "../src/calendar-event-repository";
 import { createProfileRepository } from "../src/profile-repository";
 import {
+  AI_API_KEYS,
+  AI_CIPHER,
   BUSY_DAY_TITLE,
   LAST_MUTATIONS,
   type MigrationDataCase,
@@ -29,6 +33,14 @@ const UNIFY_AUDIT = "0068_unir_auditoria.sql";
 const DROP_STREAK = "0069_quitar_racha.sql";
 const DROP_EXTRAS = "0070_quitar_dias_diferentes_y_series.sql";
 const DROP_HISTORY = "0071_quitar_historial_y_tiempo.sql";
+const UNIFY_AI = "0072_unir_configuracion_ia.sql";
+const OLD_AI_TABLES = [
+  "dominio.proveedores_ia",
+  "dominio.rutas_ia",
+  "dominio.transiciones_ia",
+  "dominio.sin_respuesta_ia",
+  "dominio.sugerencias_asistente",
+];
 const OLD_AUDIT_TABLES = ["dominio.auditoria_admin", "dominio.auditoria_eliminaciones"];
 const TIMEOUT_MS = 60_000;
 const REFUSAL_0067 = "0067 refused: autenticacion.verificaciones has unexpired rows";
@@ -1489,3 +1501,335 @@ test(
     }),
   TIMEOUT_MS,
 );
+
+const SEEDED_PROVIDER_ID = "e0000000-0000-4000-8000-000000000001";
+
+test(
+  "0072 espera a quien esté guardando una conexión o un uso de IA y copia lo que deje",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_HISTORY);
+      const replaced = AI_CIPHER.encrypt("openai", "synthetic-replaced-key");
+      // El mismo orden de escritura que la API: primero el proveedor y después la ruta.
+      const outcome = await migrateDuringWrite(db, UNIFY_AI, async (writer) => {
+        await writer.query(
+          `update dominio.proveedores_ia set clave_cifrada = $1, habilitado = false
+           where proveedor = 'openai'`,
+          [replaced],
+        );
+        await writer.query(
+          `update dominio.rutas_ia set modelo_id = 'synthetic-late-model'
+           where caso = 'assistant_chat'`,
+        );
+      });
+      expect(outcome).toBe("migrated");
+      const kept = await db.query(
+        `select provider.clave_cifrada as key, provider.habilitado as enabled,
+           usage.modelo_id as model
+         from dominio.configuracion_ia usage
+         join dominio.configuracion_ia provider on provider.clave = usage.proveedor_clave
+         where usage.clave = 'assistant_chat'`,
+      );
+      expect(kept.rows).toEqual([{ key: replaced, enabled: false, model: "synthetic-late-model" }]);
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0072 deja a la aplicación en configuracion_ia lo mismo que tenía en cada tabla original",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_HISTORY);
+      const originals = [];
+      for (const table of ["dominio.proveedores_ia", "dominio.rutas_ia"])
+        originals.push((await tableStructure(db, table))?.grants);
+      await migrate(db, UNIFY_AI);
+      const unified = (await tableStructure(db, "dominio.configuracion_ia"))?.grants;
+      expect(originals).toEqual([unified, unified]);
+      const privileges = await db.query(
+        `select privilege, has_table_privilege('notesia_app', 'dominio.configuracion_ia',
+           privilege) as granted
+         from unnest(array['select', 'insert', 'update', 'delete', 'truncate']) as privilege`,
+      );
+      expect(privileges.rows.filter((row) => row.granted).map((row) => row.privilege)).toEqual([
+        "select",
+        "insert",
+        "update",
+      ]);
+    }),
+  TIMEOUT_MS,
+);
+
+/** Cambios que rompen la forma de una fila de proveedor o de uso, con su SQLSTATE. */
+function invalidAiConfiguration() {
+  const provider = (change: string) =>
+    `update dominio.configuracion_ia set ${change} where clave = 'openai'`;
+  const usage = (change: string) =>
+    `update dominio.configuracion_ia set ${change} where clave = 'assistant_chat'`;
+  const statements: Record<string, [string, string]> = {};
+  const add = (code: string, entries: Record<string, string>) => {
+    for (const [name, statement] of Object.entries(entries)) statements[name] = [statement, code];
+  };
+  add("23514", {
+    "proveedor sin id": provider("id = null"),
+    "proveedor sin clave": provider("clave_cifrada = null"),
+    "proveedor que usa otro proveedor": provider("proveedor_clave = 'anthropic'"),
+    "proveedor con modelo": provider("modelo_id = 'synthetic-model'"),
+    "proveedor con tiempo límite": provider("tiempo_limite_ms = 3000"),
+    "proveedor con salida máxima": provider("maximo_salida_tokens = 256"),
+    "proveedor con presupuesto": provider("presupuesto_diario_tokens = 1000"),
+    "proveedor con precio de entrada": provider("precio_entrada_usd_millon = 1"),
+    "proveedor con precio de salida": provider("precio_salida_usd_millon = 1"),
+    "proveedor con nombre de uso": provider("clave = 'extract_activity'"),
+    "tipo desconocido": provider("tipo = 'other'"),
+    "uso con id": usage("id = gen_random_uuid()"),
+    "uso con clave cifrada": usage("clave_cifrada = '\\x00'"),
+    "uso sin proveedor": usage("proveedor_clave = null"),
+    "uso que usa otro uso": usage("proveedor_clave = 'onboarding_setup'"),
+    "uso que se usa a sí mismo": usage("proveedor_clave = 'assistant_chat'"),
+    "uso sin modelo": usage("modelo_id = null"),
+    "uso con modelo corto": usage("modelo_id = 'ab '"),
+    "uso con modelo largo": usage("modelo_id = repeat('a', 121)"),
+    "uso sin tiempo límite": usage("tiempo_limite_ms = null"),
+    "uso con tiempo límite bajo": usage("tiempo_limite_ms = 999"),
+    "uso con tiempo límite alto": usage("tiempo_limite_ms = 30001"),
+    "uso sin salida máxima": usage("maximo_salida_tokens = null"),
+    "uso con salida baja": usage("maximo_salida_tokens = 63"),
+    "uso con salida alta": usage("maximo_salida_tokens = 2049"),
+    "uso sin presupuesto": usage("presupuesto_diario_tokens = null"),
+    "uso con presupuesto bajo": usage("presupuesto_diario_tokens = 99"),
+    "uso con presupuesto alto": usage("presupuesto_diario_tokens = 10000001"),
+    "uso con precio de entrada negativo": usage("precio_entrada_usd_millon = -1"),
+    "uso con precio de salida negativo": usage("precio_salida_usd_millon = -1"),
+    "uso retirado": usage("clave = 'extract_activity'"),
+    "uso con nombre de proveedor ausente": `
+      insert into dominio.configuracion_ia
+        (clave, tipo, proveedor_clave, modelo_id, tiempo_limite_ms, maximo_salida_tokens,
+         presupuesto_diario_tokens)
+      values ('mistral', 'use', 'openai', 'synthetic-model', 3000, 256, 1000)`,
+  });
+  add("23505", {
+    "proveedor con el id de otro": provider("id = 'e0000000-0000-4000-8000-000000000002'"),
+  });
+  add("42501", { "la aplicación no borra": "delete from dominio.configuracion_ia" });
+  return statements;
+}
+
+test(
+  "0072 solo admite filas completas de proveedor o de uso, cada uso con un proveedor que existe",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db);
+      /** Ejecuta como la aplicación, deshace todo y devuelve el SQLSTATE o "accepted". */
+      const attempt = async (statement: string, prepare?: string) => {
+        await db.query("BEGIN");
+        try {
+          if (prepare) await db.query(prepare);
+          await db.query("SET LOCAL ROLE notesia_app");
+          await db.query(statement);
+          return "accepted";
+        } catch (error) {
+          return (error as { code?: string }).code;
+        } finally {
+          await db.query("ROLLBACK");
+        }
+      };
+      const statements = invalidAiConfiguration();
+      const outcomes: Record<string, string | undefined> = {};
+      for (const [name, [statement]] of Object.entries(statements))
+        outcomes[name] = await attempt(statement);
+      expect(outcomes).toEqual(
+        Object.fromEntries(Object.entries(statements).map(([name, [, code]]) => [name, code])),
+      );
+      const withoutDeepseek = `
+        update dominio.configuracion_ia set proveedor_clave = 'openai'
+        where proveedor_clave = 'deepseek';
+        delete from dominio.configuracion_ia where clave = 'deepseek'`;
+      expect({
+        missingProvider: await attempt(
+          `update dominio.configuracion_ia set proveedor_clave = 'deepseek'
+           where clave = 'assistant_chat'`,
+          withoutDeepseek,
+        ),
+        newProvider: await attempt(
+          `insert into dominio.configuracion_ia (clave, tipo, id, clave_cifrada)
+           values ('deepseek', 'provider', gen_random_uuid(), '\\x00')`,
+          withoutDeepseek,
+        ),
+        withoutPrices: await attempt(
+          `update dominio.configuracion_ia
+           set precio_entrada_usd_millon = null, precio_salida_usd_millon = null
+           where clave = 'assistant_chat'`,
+        ),
+      }).toEqual({ missingProvider: "23503", newProvider: "accepted", withoutPrices: "accepted" });
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "tras 0072 la aplicación usa las claves migradas, conserva los ids y escribe con sus permisos",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db);
+      await withApplicationPool(db, async (pool) => {
+        const ai = createAiRepository(pool);
+        const chat = await ai.route("assistant_chat");
+        const onboarding = await ai.route("onboarding_setup");
+        expect({
+          chat: chat && [chat.provider, AI_CIPHER.decrypt(chat.provider, chat.encryptedKey)],
+          onboarding: onboarding && [
+            onboarding.provider,
+            AI_CIPHER.decrypt(onboarding.provider, onboarding.encryptedKey),
+          ],
+        }).toEqual({
+          chat: ["openai", AI_API_KEYS.openai],
+          onboarding: ["deepseek", AI_API_KEYS.deepseek],
+        });
+        expect(chat).toMatchObject({
+          modelId: "synthetic-model",
+          timeoutMs: 15000,
+          maxOutputTokens: 512,
+          dailyBudgetTokens: 20000,
+          inputPriceUsdPerMillion: "1.250000",
+          outputPriceUsdPerMillion: "5.500000",
+        });
+        expect((await ai.listProviders()).map((row) => [row.provider, row.id])).toEqual([
+          ["anthropic", "e0000000-0000-4000-8000-000000000002"],
+          ["deepseek", "e0000000-0000-4000-8000-000000000003"],
+          ["openai", SEEDED_PROVIDER_ID],
+        ]);
+        const actor = "a0000000-0000-4000-8000-000000000002";
+        expect(await ai.upsertProvider(actor, "openai", null, true)).toMatchObject({
+          id: SEEDED_PROVIDER_ID,
+        });
+        await ai.recordTest(actor, "openai");
+        const audited = await pool.query(
+          `select accion as action from dominio.auditoria
+           where objetivo_id = $1 and actor_id = $2 and registrado_en > now() - interval '1 hour'
+           order by accion`,
+          [SEEDED_PROVIDER_ID, actor],
+        );
+        expect(audited.rows.map((row) => row.action)).toEqual([
+          "ai_provider.updated",
+          "ai_route.tested",
+        ]);
+      });
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "tras 0072 la auditoría muestra el texto guardado de cada sugerencia y nada si no lo tiene",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_HISTORY);
+      // La sugerencia existe con otro texto: la pantalla debe mostrar el que guardó cada fila.
+      await db.query(
+        `insert into dominio.auditoria
+           (id, categoria, actor_id, accion, objetivo_id, detalle, registrado_en) values
+         ('d1000000-0000-4000-8000-0000000000b1', 'admin',
+          'a0000000-0000-4000-8000-000000000002', 'assistant_suggestion.created',
+          'e1000000-0000-4000-8000-000000000001',
+          '{"kind": "suggestion", "text": "Texto que tenía al crearse"}', '2026-01-08T10:00:00Z'),
+         ('d1000000-0000-4000-8000-0000000000b2', 'admin',
+          'a0000000-0000-4000-8000-000000000002', 'assistant_suggestion.updated',
+          'e1000000-0000-4000-8000-000000000001', null, '2026-01-08T11:00:00Z')`,
+      );
+      await migrate(db);
+      await withApplicationPool(db, async (pool) => {
+        const rows = await createAdminRepository(pool, "synthetic-secret").listAudit(null);
+        const shown = Object.fromEntries(rows.map((row) => [row.id.slice(-2), row]));
+        const suggestion = (id: string) => shown[id]?.suggestion;
+        expect({
+          stored: suggestion("b1"),
+          withoutDetail: suggestion("b2"),
+          copiedBy0068: suggestion("07"),
+          goneBefore0068: suggestion("08"),
+          provider: shown["04"]?.provider,
+        }).toEqual({
+          stored: "Texto que tenía al crearse",
+          withoutDetail: null,
+          copiedBy0068: "Sugerencia sintética del panel",
+          goneBefore0068: null,
+          provider: "openai",
+        });
+      });
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0072 retira cinco tablas, no cambia triggers ni funciones y quedan 38 tablas",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_HISTORY);
+      const routines = await databaseRoutines(db);
+      await migrate(db, UNIFY_AI);
+      expect(await databaseRoutines(db)).toEqual(routines);
+      expect((await columnsByTable(db)).size).toBe(38);
+    }),
+  TIMEOUT_MS,
+);
+
+/** Todo lo que debe recuperar la reversión de 0072. */
+async function aiSchemaState(db: Client) {
+  const tables = [];
+  for (const table of OLD_AI_TABLES) tables.push(await tableStructure(db, table));
+  const configuration = [];
+  for (const query of [
+    "select to_jsonb(t) as row from dominio.proveedores_ia t order by proveedor",
+    `select to_jsonb(t) - array['proveedor_alterno_id', 'modelo_alterno_id',
+       'tiempo_limite_alterno_ms', 'maximo_salida_alterno_tokens',
+       'precio_entrada_alterno_usd_millon', 'precio_salida_alterno_usd_millon'] as row
+     from dominio.rutas_ia t where caso in ('assistant_chat', 'onboarding_setup') order by caso`,
+  ])
+    configuration.push((await db.query(query)).rows);
+  return { tables, configuration, routines: await databaseRoutines(db) };
+}
+
+test(
+  "la reversión de 0072 recupera las tablas con sus permisos, la configuración y 0061",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_HISTORY);
+      const original = await aiSchemaState(db);
+      await migrate(db, UNIFY_AI);
+      await db.query(rollbackSql(UNIFY_AI));
+      expect(await aiSchemaState(db)).toEqual(original);
+      expect((await readAppliedMigrations(db)).has(UNIFY_AI)).toBe(false);
+      const rest = await db.query(
+        `select to_regclass('dominio.configuracion_ia')::text as unified,
+           (select count(*)::int from dominio.rutas_ia) as routes,
+           (select count(*)::int from dominio.rutas_ia where proveedor_alterno_id is not null)
+             as alternates,
+           (select count(*)::int from dominio.transiciones_ia) as transitions,
+           (select count(*)::int from dominio.sin_respuesta_ia) as unanswered`,
+      );
+      expect(rest.rows[0]).toEqual({
+        unified: null,
+        routes: 2,
+        alternates: 0,
+        transitions: 0,
+        unanswered: 0,
+      });
+      const suggestions = await db.query<{ text: string; active: boolean; position: number }>(
+        `select texto as text, activa as active, orden as position
+         from dominio.sugerencias_asistente order by orden`,
+      );
+      expect(suggestions.rows).toEqual(
+        seededSuggestions().map((text, index) => ({ text, active: true, position: index + 1 })),
+      );
+    }),
+  TIMEOUT_MS,
+);
+
+/** Los textos que sembró 0061, en su orden. */
+function seededSuggestions() {
+  const sql = readFileSync(
+    new URL("../migrations/0061_sugerencias_asistente.sql", import.meta.url),
+    "utf8",
+  );
+  const texts = [...sql.matchAll(/^\s*\('([^']+)', \d+\)[,;]$/gm)].map((match) => match[1]);
+  expect(texts).toHaveLength(50);
+  return texts as string[];
+}

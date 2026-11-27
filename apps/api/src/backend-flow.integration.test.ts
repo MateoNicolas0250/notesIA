@@ -151,14 +151,13 @@ test("a student can consent, plan, work, see risk and revoking AI blocks the app
   const documents = await app.request("/v1/privacy/documents?language=es");
   expect(documents.status).toBe(200);
   expect((await documents.json()) as unknown[]).toHaveLength(3);
-  const aiPath = "/v1/ai/estimate_duration/suggestions";
-  const suggestion = () => post(aiPath, { description: "Resolver ejercicios de cálculo" });
-  expect((await suggestion()).status).toBe(403);
+  const turn = () => post("/v1/ai/assistant/turns", { message: "Resolver ejercicios de cálculo" });
+  expect((await turn()).status).toBe(403);
   for (const documentId of Object.values(documentIds)) {
     const consent = await post("/v1/me/consents", { documentId });
     expect(consent.status).toBe(200);
   }
-  expect(await (await suggestion()).json()).toEqual({ kind: "manual", reason: "not_configured" });
+  expect(await (await turn()).json()).toEqual({ kind: "manual", reason: "not_configured" });
 
   const profile = await app.request("/v1/me/profile", {
     method: "PATCH",

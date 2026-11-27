@@ -124,8 +124,8 @@ eliminaría evaluaciones ya usadas por avisos.
 de IA y copia esos precios a cada uso nuevo. El costo usa aritmética decimal;
 las filas históricas sin precios conservan costo desconocido. Su rollback manual
 se niega cuando ya existen precios configurados o registros de uso.
-`0037` registra respuestas manuales del gateway de IA sin identidad ni contenido;
-el panel las agrega por caso y motivo. El rollback manual se niega si hay eventos.
+`0037` registraba las respuestas manuales del gateway de IA sin identidad ni
+contenido; `0072` las retiró.
 `0038` añade la preferencia histórica `push_habilitado`. El buzón interno sigue
 guardándose en PostgreSQL cuando los avisos están habilitados. El programador
 vuelve a comprobar los avisos generales al insertar cada aviso, incluso si se
@@ -274,6 +274,29 @@ where a.eliminado_en is null and a.estado not in ('completed', 'cancelled')
     < (a.minutos_estimados::bigint * (100 - a.porcentaje_progreso) + 99) / 100
 order by a.usuario_id, a.id;
 ```
+
+`0072` une `proveedores_ia` y `rutas_ia` en `configuracion_ia` (una fila por proveedor
+y por caso de uso) y retira el proveedor de respaldo, las transiciones, las consultas
+sin respuesta y las sugerencias editables. Quedan 38 tablas.
+
+- Cada API key cifrada se copia tal cual (su cifrado va ligado al nombre del
+  proveedor) y cada proveedor conserva su id, que usa la auditoría. No hay que volver
+  a escribir las claves; `AI_ENCRYPTION_KEY` no cambia.
+- Solo pasan los usos `assistant_chat` y `onboarding_setup`. Los otros cinco casos no
+  los usaba ninguna pantalla: se retiran sus rutas y
+  `POST /v1/ai/:useCase/suggestions`. `uso_ia` conserva todas sus filas, también las de
+  esos casos, y el panel las sigue mostrando.
+- Sin proveedor de respaldo, un fallo del proveedor pasa a la alternativa manual. El
+  panel ya no muestra «Sin respuesta» y la API deja de aceptar `alternate`.
+- El chat muestra tres sugerencias al azar de una lista fija en la API, igual a las 50
+  de `0061`. Las ediciones del panel y `/v1/admin/assistant-suggestions` desaparecen.
+  La auditoría muestra el texto guardado en cada acción, o «Ya no existe» si no lo
+  tiene.
+
+Se aplica con la API y el worker detenidos, con respaldo previo (es la única copia de
+lo retirado) y publicando juntos API, worker y panel. La reversión manual recupera las
+cinco tablas con los proveedores, las dos rutas vigentes (sin respaldo) y las 50
+sugerencias de `0061`; las demás quedan vacías.
 
 `db:test:migration-data:local` crea una base temporal hasta `0066`, la llena con las
 filas sintéticas de `packages/db/scripts/migration-data-seed.sql`, aplica lo pendiente
@@ -563,7 +586,7 @@ plist y referencias del proyecto, pero no se declara un build iOS aprobado.
 Las rutas privadas de mutación admitidas aceptan `Idempotency-Key` como UUID. El servidor
 guarda durante 24 horas la respuesta JSON de la primera solicitud y la devuelve
 en reintentos con el mismo usuario, método, ruta y cuerpo. Reutilizar la clave con
-otra solicitud devuelve `409`. Las rutas de autenticación, sugerencias de IA,
+otra solicitud devuelve `409`. Las rutas de autenticación, IA,
 administración, consentimientos, exportación y solicitud de eliminación quedan
 fuera de este mecanismo. En administración se vuelven a comprobar rol, MFA,
 origen y reautenticación en cada intento, aunque se envíe la misma clave.

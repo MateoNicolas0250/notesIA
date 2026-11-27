@@ -25,14 +25,6 @@ const provider = z.object({
   keyConfigured: z.boolean(),
   updatedAt: z.iso.datetime(),
 });
-const routeAlternate = z.object({
-  provider: contracts.aiProviderSchema,
-  modelId: z.string(),
-  timeoutMs: z.number().int(),
-  maxOutputTokens: z.number().int(),
-  inputPriceUsdPerMillion: z.string(),
-  outputPriceUsdPerMillion: z.string(),
-});
 const route = z.object({
   useCase: contracts.aiUseCaseSchema,
   provider: contracts.aiProviderSchema,
@@ -43,30 +35,7 @@ const route = z.object({
   inputPriceUsdPerMillion: z.string().nullable(),
   outputPriceUsdPerMillion: z.string().nullable(),
   enabled: z.boolean(),
-  alternate: routeAlternate.nullable(),
 });
-const suggestion = z.union([
-  z.strictObject({
-    kind: z.literal("manual"),
-    reason: z.enum([
-      "not_configured",
-      "rate_limited",
-      "budget_exhausted",
-      "invalid_output",
-      "provider_unavailable",
-    ]),
-  }),
-  ...Object.entries(aiCases).map(([useCase, spec]) =>
-    z.strictObject({
-      kind: z.literal("suggestion"),
-      useCase: z.literal(useCase),
-      value: spec.output,
-      source: z.literal("ai"),
-      requiresConfirmation: z.literal(true),
-      promptVersion: z.number().int().positive(),
-    }),
-  ),
-]);
 const customSchemas: Record<string, z.ZodType> = {
   aiProviderList: z.array(provider),
   aiProviderSaved: provider.omit({ updatedAt: true }),
@@ -90,14 +59,6 @@ const customSchemas: Record<string, z.ZodType> = {
     registered: z.literal(true),
   }),
   deletionStatusOrNull: contracts.accountDeletionStatusSchema.nullable(),
-  aiSuggestion: suggestion,
-  aiSuggestionRequest: z.union([
-    aiCases.extract_activity.input,
-    aiCases.estimate_duration.input,
-    z.strictObject({ planId: z.uuid(), activityId: z.uuid() }),
-    z.strictObject({ planId: z.uuid() }),
-    aiCases.propose_subtasks.input,
-  ]),
   authCredentials: z.object({ email: z.email(), password: z.string() }),
   authRegistration: z.object({ name: z.string(), email: z.email(), password: z.string().min(12) }),
   authRegistered: z
@@ -223,21 +184,6 @@ add("GET", "/v1/calendar-events/:id", "calendarEventSchema");
 add("POST", "/v1/calendar-events", "calendarEventSchema", "calendarEventCreateSchema", [200, 201]);
 add("PATCH", "/v1/calendar-events/:id", "calendarEventSchema", "calendarEventUpdateSchema");
 add("GET", "/v1/ai/assistant/suggestions", "assistantSuggestionsSchema");
-add("GET", "/v1/admin/assistant-suggestions", "adminAssistantSuggestionListSchema");
-add(
-  "POST",
-  "/v1/admin/assistant-suggestions",
-  "adminAssistantSuggestionSchema",
-  "adminAssistantSuggestionCreateSchema",
-  [201],
-);
-add(
-  "PATCH",
-  "/v1/admin/assistant-suggestions/:id",
-  "adminAssistantSuggestionSchema",
-  "adminAssistantSuggestionUpdateSchema",
-);
-add("DELETE", "/v1/admin/assistant-suggestions/:id", undefined, undefined, [204]);
 add("GET", "/v1/admin/announcements", "adminAnnouncementPageSchema");
 add(
   "POST",
@@ -349,14 +295,6 @@ add(
 );
 add("POST", "/v1/admin/privacy-documents/:id/publish", "adminDocumentSchema", "adminPublishSchema");
 add("GET", "/v1/admin/audit", "adminAuditPageSchema");
-add(
-  "POST",
-  "/v1/ai/:useCase/suggestions",
-  "aiSuggestion",
-  "aiSuggestionRequest",
-  undefined,
-  "El cuerpo depende del caso de uso. Riesgo y replanificación aceptan IDs propios; la IA nunca altera el plan.",
-);
 add(
   "POST",
   "/v1/ai/assistant/turns",

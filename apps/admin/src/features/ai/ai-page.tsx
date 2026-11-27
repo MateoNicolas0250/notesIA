@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { adminAiProviderUpdateSchema, aiProviderSchema } from "@notesia/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, CircleHelp, Coins, DollarSign, PlugZap, Route } from "lucide-react";
+import { Activity, Coins, DollarSign, PlugZap, Route } from "lucide-react";
 import { useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { toast } from "sonner";
@@ -47,7 +47,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { type AdminAiProvider, type AdminAiRoute, adminApi } from "@/lib/admin-api";
 import { providerLabels, usageStatusLabels, useCaseLabels } from "@/lib/labels";
 import { aiProvidersQuery, aiRoutesQuery, auditQueryKey, systemHealthQuery } from "@/lib/query";
-import { SuggestionsPanel } from "./suggestions-panel";
 
 type Provider = z.infer<typeof aiProviderSchema>;
 const providers = aiProviderSchema.options;
@@ -376,7 +375,6 @@ function AssistantEditor({
         dailyBudgetTokens: Math.min(10_000_000, Math.max(100, tokens)),
         inputPriceUsdPerMillion: input,
         outputPriceUsdPerMillion: output,
-        alternate: null,
         enabled: values.enabled,
       });
     },
@@ -592,7 +590,6 @@ function formatUsd(value: string) {
 function UsageSummary({ usage }: { usage: AiUsage }) {
   const requests = usage.items.reduce((sum, item) => sum + item.requests, 0);
   const tokens = usage.items.reduce((sum, item) => sum + item.inputTokens + item.outputTokens, 0);
-  const fallbacks = usage.fallbacks.reduce((sum, item) => sum + item.requests, 0);
   return (
     <StatGrid>
       <StatCard
@@ -607,12 +604,6 @@ function UsageSummary({ usage }: { usage: AiUsage }) {
         label="Gasto"
         value={formatUsd(sumUsd(usage.items.map((item) => item.knownCostUsd)))}
         footer="En el rango consultado"
-      />
-      <StatCard
-        icon={CircleHelp}
-        label="Sin respuesta"
-        value={fallbacks}
-        footer="Sin créditos, límite diario alcanzado o proveedor caído"
       />
     </StatGrid>
   );
@@ -775,7 +766,6 @@ export function AiPage() {
         <TabsList>
           <TabsTrigger value="providers">Proveedores</TabsTrigger>
           <TabsTrigger value="assistant">Usos de la IA</TabsTrigger>
-          <TabsTrigger value="suggestions">Sugerencias del chat</TabsTrigger>
           <TabsTrigger value="usage">Uso</TabsTrigger>
         </TabsList>
         <TabsContent value="providers">
@@ -786,9 +776,6 @@ export function AiPage() {
             <RoutePanel useCase="assistant_chat" />
             <RoutePanel useCase="onboarding_setup" />
           </div>
-        </TabsContent>
-        <TabsContent value="suggestions">
-          <SuggestionsPanel />
         </TabsContent>
         <TabsContent value="usage">
           <UsagePanel />

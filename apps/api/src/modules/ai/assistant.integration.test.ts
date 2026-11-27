@@ -78,18 +78,16 @@ beforeAll(async () => {
             ($3, $4, 'academic_task', 'Cálculo ajeno', '2026-10-05T04:59:00Z')`,
     [ownActivity, userId, strangerActivity, strangerId],
   );
-  const providerId = crypto.randomUUID();
   await seed.query(
-    `INSERT INTO dominio.proveedores_ia (id, proveedor, clave_cifrada, habilitado)
-     VALUES ($1, 'openai', $2, true)`,
-    [providerId, cipher.encrypt("openai", "test-key")],
+    `INSERT INTO dominio.configuracion_ia (clave, tipo, id, clave_cifrada, habilitado)
+     VALUES ('openai', 'provider', gen_random_uuid(), $1, true)`,
+    [cipher.encrypt("openai", "test-key")],
   );
   await seed.query(
-    `INSERT INTO dominio.rutas_ia
-     (caso, proveedor_id, modelo_id, tiempo_limite_ms, maximo_salida_tokens,
+    `INSERT INTO dominio.configuracion_ia
+     (clave, tipo, proveedor_clave, modelo_id, tiempo_limite_ms, maximo_salida_tokens,
       presupuesto_diario_tokens, habilitado, precio_entrada_usd_millon, precio_salida_usd_millon)
-     VALUES ('assistant_chat', $1, 'test-model', 3000, 1024, 10000000, true, 1, 2)`,
-    [providerId],
+     VALUES ('assistant_chat', 'use', 'openai', 'test-model', 3000, 1024, 10000000, true, 1, 2)`,
   );
   runtime = new Pool({ connectionString: url.toString() });
 });

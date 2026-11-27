@@ -346,7 +346,7 @@ export function AssistantChatScreen() {
 
 function Welcome({ onPick, disabled }: { onPick(text: string): void; disabled: boolean }) {
   const theme = useTheme();
-  // Cada vez que se abre el chat, tres al azar entre las que activó el panel.
+  // Cada vez que se abre el chat, tres al azar de la lista fija de la API.
   const remote = useQuery({
     queryKey: ["assistant-suggestions"],
     queryFn: getAssistantSuggestions,

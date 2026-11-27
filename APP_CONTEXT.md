@@ -125,11 +125,8 @@ El estudiante puede tener toda la información registrada y aun así no saber si
 
 ### IA acotada
 
-- extraer campos desde texto o voz, con confirmación;
-- sugerir duración cuando el usuario lo solicita;
-- explicar riesgo con datos determinísticos;
-- explicar cambios de una replanificación;
-- proponer subtareas sin crearlas automáticamente;
+- conversar por texto o voz y proponer cambios en tareas, subtareas y horas ocupadas, siempre con confirmación;
+- armar la semana en la configuración inicial conversada, que el estudiante revisa antes de guardar;
 - configurar proveedor/modelo desde admin.
 
 ### Notificaciones
@@ -223,9 +220,8 @@ Los umbrales se versionan y prueban. Un LLM no decide el nivel.
 
 - Toda salida se valida contra un esquema.
 - La IA sugiere; el servidor valida y el usuario decide.
-- La explicación recibe métricas estructuradas y no puede alterarlas.
 - El fallo de IA no bloquea CRUD, planificación ni riesgo.
-- El fallback entre proveedores es explícito y auditado.
+- No hay proveedor de respaldo: si la IA falla, la app ofrece la alternativa manual.
 - No se envía PII innecesaria.
 
 ## 10. Motor de planificación MVP
@@ -340,11 +336,12 @@ Base `/v1`.
 
 ### IA
 
-- `POST /ai/task-extraction`
-- `POST /ai/duration-estimate`
-- `POST /ai/task-breakdown`
-- `POST /ai/recommendations/{id}/accept`
-- `POST /ai/recommendations/{id}/reject`
+- `POST /ai/assistant/turns`
+- `GET /ai/assistant/session`
+- `POST /ai/assistant/session/new`
+- `PUT /ai/assistant/session/actions/{actionId}`
+- `GET /ai/assistant/suggestions`
+- `POST /ai/onboarding/turns`
 
 ### Admin
 
@@ -460,7 +457,7 @@ Debe permitir:
 - habilitar/deshabilitar;
 - registrar modelos por ID;
 - asignar modelo por caso de uso;
-- timeout, límite de salida, presupuesto y fallback;
+- timeout, límite de salida y presupuesto;
 - métricas de salud, latencia, error y consumo;
 - auditoría.
 

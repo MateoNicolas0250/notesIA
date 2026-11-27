@@ -2,6 +2,7 @@
 // 0066 con migration-data-seed.sql, añade los `seed` y aplica todo lo pendiente.
 import { expect } from "bun:test";
 import type { Client } from "pg";
+import { createAiKeyCipher } from "../../../apps/api/src/modules/ai/key-cipher";
 
 type Row = Record<string, unknown>;
 /** Datos por tabla ("esquema.tabla"): columnas comparadas y filas. */
@@ -67,6 +68,29 @@ const BUSY_DAY_ZONES: Record<string, string> = {
   "a0000000-0000-4000-8000-000000000002": "Pacific/Kiritimati",
   "a0000000-0000-4000-8000-000000000003": "Pacific/Pago_Pago",
 };
+
+/** Cifrador real con una clave sintética: lo que escribe la API antes y después de 0072. */
+export const AI_CIPHER = createAiKeyCipher(Buffer.alloc(32, 7).toString("base64"));
+export const AI_API_KEYS = {
+  anthropic: "synthetic-anthropic-key-0002",
+  deepseek: "synthetic-deepseek-key-0003",
+  openai: "synthetic-openai-key-0001",
+} as const;
+type SeededProvider = keyof typeof AI_API_KEYS;
+const ENCRYPTED_AI_KEYS = Object.fromEntries(
+  (Object.keys(AI_API_KEYS) as SeededProvider[]).map((provider) => [
+    provider,
+    AI_CIPHER.encrypt(provider, AI_API_KEYS[provider]).toString("hex"),
+  ]),
+) as Record<SeededProvider, string>;
+/** Casos de IA sin ninguna pantalla: sus rutas se retiran, su consumo se conserva. */
+export const RETIRED_AI_USE_CASES = [
+  "estimate_duration",
+  "explain_replan",
+  "explain_risk",
+  "extract_activity",
+  "propose_subtasks",
+];
 
 export const migrationDataCases: MigrationDataCase[] = [
   {
@@ -346,6 +370,114 @@ export const migrationDataCases: MigrationDataCase[] = [
       expect(remembered.rows.map((row) => [row.id, row.mutation, row.type])).toEqual(
         LAST_MUTATIONS.map((entry) => [...entry]),
       );
+    },
+  },
+  {
+    name: "T5: la configuración de IA queda en una tabla y salen el respaldo y las sugerencias",
+    // Claves cifradas de verdad y cada columna con un valor propio. Además, rutas de casos
+    // retirados, consumo de todos esos casos y una transición y consultas sin respuesta que
+    // cuelgan de él.
+    seed: `
+      update dominio.proveedores_ia
+      set clave_cifrada = '\\x${ENCRYPTED_AI_KEYS.openai}', actualizado_en = '2026-01-06T10:00:00Z'
+      where proveedor = 'openai';
+      update dominio.proveedores_ia
+      set clave_cifrada = '\\x${ENCRYPTED_AI_KEYS.anthropic}',
+        actualizado_en = '2026-01-06T11:00:00Z'
+      where proveedor = 'anthropic';
+      insert into dominio.proveedores_ia (id, proveedor, clave_cifrada, habilitado, actualizado_en)
+      values ('e0000000-0000-4000-8000-000000000003', 'deepseek',
+        '\\x${ENCRYPTED_AI_KEYS.deepseek}', true, '2026-01-06T12:00:00Z');
+      update dominio.rutas_ia set actualizado_en = '2026-01-06T13:00:00Z'
+      where caso = 'assistant_chat';
+      insert into dominio.rutas_ia
+        (caso, proveedor_id, modelo_id, tiempo_limite_ms, maximo_salida_tokens,
+         presupuesto_diario_tokens, habilitado, precio_entrada_usd_millon,
+         precio_salida_usd_millon, actualizado_en) values
+        ('onboarding_setup', 'e0000000-0000-4000-8000-000000000003', 'synthetic-onboarding',
+         21000, 1536, 345678, true, 0.31, 1.2, '2026-01-06T14:00:00Z'),
+        ('extract_activity', 'e0000000-0000-4000-8000-000000000002', 'synthetic-retired',
+         9000, 300, 5000, true, 3, 4, '2026-01-06T15:00:00Z'),
+        ('explain_risk', 'e0000000-0000-4000-8000-000000000003', 'synthetic-retired',
+         8000, 200, 4000, false, null, null, '2026-01-06T16:00:00Z');
+      insert into dominio.uso_ia
+        (id, usuario_id, caso, proveedor, modelo_id, version_instrucciones, estado,
+         tokens_reservados, tokens_entrada, tokens_salida, duracion_ms, uso_reportado, costo_usd,
+         precio_entrada_usd_millon, precio_salida_usd_millon, registrado_en)
+      select ('e4000000-0000-4000-8000-0000000000' || entry.suffix)::uuid,
+        'a0000000-0000-4000-8000-000000000001', entry.use_case, 'deepseek', 'synthetic-retired',
+        2, 'success', 500, 30, 20, 400, true, 0.000170000, 3, 4, '2026-01-07T09:00:00Z'
+      from (values
+        ('11', 'extract_activity'), ('12', 'estimate_duration'), ('13', 'explain_risk'),
+        ('14', 'explain_replan'), ('15', 'propose_subtasks'), ('16', 'onboarding_setup')
+      ) as entry (suffix, use_case);
+      insert into dominio.transiciones_ia
+        (id, uso_origen_id, uso_destino_id, caso, proveedor_origen, proveedor_destino, motivo)
+      values ('e5000000-0000-4000-8000-000000000011', 'e4000000-0000-4000-8000-000000000011',
+        'e4000000-0000-4000-8000-000000000012', 'extract_activity', 'deepseek', 'openai',
+        'invalid_output');
+      insert into dominio.sin_respuesta_ia (id, caso, motivo) values
+        ('e3000000-0000-4000-8000-000000000011', 'propose_subtasks', 'budget_exhausted');
+    `,
+    // Los proveedores y las rutas del asistente y de la configuración inicial pasan a
+    // configuracion_ia. El respaldo de cada ruta, las transiciones, las consultas sin respuesta,
+    // las sugerencias y las rutas sin pantalla salen. uso_ia se compara entera.
+    removes: [
+      "dominio.proveedores_ia",
+      "dominio.rutas_ia",
+      "dominio.rutas_ia.proveedor_alterno_id",
+      "dominio.rutas_ia.modelo_alterno_id",
+      "dominio.rutas_ia.tiempo_limite_alterno_ms",
+      "dominio.rutas_ia.maximo_salida_alterno_tokens",
+      "dominio.rutas_ia.precio_entrada_alterno_usd_millon",
+      "dominio.rutas_ia.precio_salida_alterno_usd_millon",
+      "dominio.transiciones_ia",
+      "dominio.sin_respuesta_ia",
+      "dominio.sugerencias_asistente",
+    ],
+    relocated: {
+      "dominio.proveedores_ia": `
+        select id, clave as proveedor, clave_cifrada, habilitado, actualizado_en
+        from dominio.configuracion_ia where tipo = 'provider'`,
+      "dominio.rutas_ia": `
+        select usage.clave as caso, provider.id as proveedor_id, usage.modelo_id,
+          usage.tiempo_limite_ms, usage.maximo_salida_tokens, usage.presupuesto_diario_tokens,
+          usage.habilitado, usage.actualizado_en, usage.precio_entrada_usd_millon,
+          usage.precio_salida_usd_millon
+        from dominio.configuracion_ia usage
+        join dominio.configuracion_ia provider
+          on provider.clave = usage.proveedor_clave and provider.tipo = 'provider'
+        where usage.tipo = 'use'`,
+    },
+    deletedRows: { "dominio.rutas_ia": "caso not in ('assistant_chat', 'onboarding_setup')" },
+    verify: async (db) => {
+      const stored = await db.query<{ provider: SeededProvider; key: Buffer }>(
+        `select clave as provider, clave_cifrada as key from dominio.configuracion_ia
+         where tipo = 'provider' order by clave`,
+      );
+      // Copiadas sin volver a cifrar y una sola vez cada una.
+      expect(stored.rows.map((row) => [row.provider, row.key.toString("hex")])).toEqual(
+        Object.entries(ENCRYPTED_AI_KEYS),
+      );
+      expect(
+        stored.rows.map((row) => [row.provider, AI_CIPHER.decrypt(row.provider, row.key)]),
+      ).toEqual(Object.entries(AI_API_KEYS));
+      const rows = await db.query(
+        "select clave, tipo from dominio.configuracion_ia order by tipo, clave",
+      );
+      expect(rows.rows.map((row) => `${row.tipo}:${row.clave}`)).toEqual([
+        "provider:anthropic",
+        "provider:deepseek",
+        "provider:openai",
+        "use:assistant_chat",
+        "use:onboarding_setup",
+      ]);
+      const usage = await db.query<{ useCase: string; rows: number }>(
+        `select caso as "useCase", count(*)::int as rows from dominio.uso_ia
+         where caso = any($1) group by caso order by caso`,
+        [RETIRED_AI_USE_CASES],
+      );
+      expect(usage.rows).toEqual(RETIRED_AI_USE_CASES.map((useCase) => ({ useCase, rows: 1 })));
     },
   },
 ];

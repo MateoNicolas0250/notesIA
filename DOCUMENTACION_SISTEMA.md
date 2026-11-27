@@ -22,7 +22,7 @@ Cuando existe una diferencia entre documentos históricos y la implementación, 
 
 NotesIA es un planificador personal para estudiantes. Relaciona tareas, tiempo estimado, progreso, disponibilidad semanal, horas ocupadas y fechas límite para producir planes de estudio realizables y evaluar el riesgo de atraso.
 
-El cálculo de disponibilidad, planificación y riesgo es determinístico. La inteligencia artificial se limita a extracción, estimación, explicación, propuesta de subtareas, onboarding y conversación asistida. Sus respuestas se validan, requieren consentimiento y no tienen autoridad para decidir permisos, conflictos, fechas, transacciones ni métricas del motor.
+El cálculo de disponibilidad, planificación y riesgo es determinístico. La inteligencia artificial se limita a la configuración inicial (onboarding) y la conversación asistida. Sus respuestas se validan, requieren consentimiento y no tienen autoridad para decidir permisos, conflictos, fechas, transacciones ni métricas del motor.
 
 El producto está implementado como monorepo TypeScript con cuatro aplicaciones:
 
@@ -153,12 +153,8 @@ flowchart LR
 
 | ID | Requisito |
 |---|---|
-| RF-AI-01 | Extraer título y descripción de una actividad desde texto. |
-| RF-AI-02 | Sugerir duración con una explicación breve. |
-| RF-AI-03 | Explicar riesgo y replanificación sin cambiar hechos calculados. |
-| RF-AI-04 | Proponer de una a ocho subtareas sin crearlas automáticamente. |
 | RF-AI-05 | Asistir en onboarding y conversación con acciones estructuradas revisables. |
-| RF-AI-06 | Aplicar timeout, presupuesto diario, validación, costo y fallback configurado. |
+| RF-AI-06 | Aplicar timeout, presupuesto diario, validación y costo, con alternativa manual si no responde. |
 | RF-NOT-01 | Mantener un buzón de avisos de plan, plazo, bloque, riesgo, reporte y anuncio. |
 | RF-NOT-02 | Registrar dispositivos y entregar push si FCM está habilitado. |
 | RF-REP-01 | Permitir al estudiante crear y consultar reportes. |
@@ -562,7 +558,7 @@ Ejemplo:
 | Riesgo | `GET /risk-assessments` |
 | Avisos | lista, contador, leído, todos leídos y preferencias |
 | Push | lista, registro y baja en `/me/push-devices` |
-| IA | sugerencias por caso, onboarding, sesiones, turnos y decisiones del asistente |
+| IA | onboarding, sesiones, turnos, decisiones y sugerencias fijas del asistente |
 | Privacidad | documentos, consentimientos y revocación de IA |
 | Cuenta | exportación y solicitud/cancelación de eliminación |
 | Reportes | lista y creación del estudiante |
@@ -599,7 +595,7 @@ Las rutas de auth, admin, IA, consentimiento, exportación y eliminación tienen
 | Trabajo | `actividades`, `subtareas` |
 | Horario | `eventos_calendario`, `reglas_disponibilidad` |
 | Planificación | `revisiones_planificacion`, `planes`, `bloques_plan`, `trabajo_no_asignado`, `riesgos_plan`, `riesgos_actuales`, `planificacion_automatica` |
-| IA | `proveedores_ia`, `rutas_ia`, `uso_ia`, `transiciones_ia`, `sin_respuesta_ia`, `sesiones_asistente`, `sugerencias_asistente` |
+| IA | `configuracion_ia`, `uso_ia`, `sesiones_asistente` |
 | Avisos | `bandeja_salida`, `notificaciones`, `dispositivos_push`, `envios_push`, `anuncios` |
 | Privacidad/soporte | `documentos_privacidad`, `consentimientos`, `solicitudes_eliminacion`, `reportes`, `historial_reportes` |
 | Operación | `claves_idempotencia`, `auditoria`, `latido_procesos`, `configuracion_sistema` |
@@ -612,7 +608,7 @@ Las rutas de auth, admin, IA, consentimiento, exportación y eliminación tienen
 - última mutación de una actividad y su tipo, siempre juntos;
 - fin posterior a inicio;
 - plazo no anterior a inicio mínimo;
-- rutas IA únicas por caso de uso;
+- una fila de configuración de IA por proveedor y por caso de uso;
 - notificación única por origen o referencia cuando aplica;
 - actividad, evento, regla y perfil con versión positiva;
 - credenciales, push y tokens cifrados antes de persistir.
@@ -646,13 +642,10 @@ La cola local se separa por alcance de sesión, limita tamaño y cantidad, usa b
 
 ### 16.1 Casos configurables
 
-- `extract_activity`;
-- `estimate_duration`;
-- `explain_risk`;
-- `explain_replan`;
-- `propose_subtasks`;
 - `assistant_chat`;
 - `onboarding_setup`.
+
+El chat ofrece al empezar tres frases al azar de una lista fija en la API. El consumo registrado conserva los casos que ya no existen.
 
 ### 16.2 Controles
 
@@ -662,10 +655,9 @@ La cola local se separa por alcance de sesión, limita tamaño y cantidad, usa b
 4. minimizar y redactar la entrada;
 5. invocar proveedor con modelo explícito, timeout y límite de salida;
 6. validar el JSON contra esquema;
-7. comprobar coherencia con datos determinísticos;
+7. validar en el servidor cada propuesta antes de mostrarla;
 8. registrar tokens, duración, estado y costo sin prompt completo;
-9. intentar proveedor alterno solo ante causas configuradas;
-10. devolver fallback manual tipado si no puede responder.
+9. devolver una alternativa manual tipada si no puede responder; no hay proveedor de respaldo.
 
 Las claves se cifran con `AI_ENCRYPTION_KEY`, son write-only y nunca regresan al panel. Los identificadores de modelo que terminan en `latest` son rechazados.
 

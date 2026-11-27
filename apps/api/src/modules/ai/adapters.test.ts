@@ -36,9 +36,9 @@ for (const provider of ["openai", "anthropic", "deepseek"] as const) {
         timeoutMs: 3000,
         maxOutputTokens: 256,
       },
-      "extract_activity",
-      aiCases.extract_activity.instruction,
-      aiCases.extract_activity.jsonSchema,
+      "onboarding_setup",
+      aiCases.onboarding_setup.instruction,
+      aiCases.onboarding_setup.jsonSchema,
       { text: "Preparar un resumen" },
       fetcher,
     );
@@ -81,9 +81,9 @@ test("missing provider usage stays unknown, distinct from reported zero", async 
         timeoutMs: 3000,
         maxOutputTokens: 256,
       },
-      "extract_activity",
-      aiCases.extract_activity.instruction,
-      aiCases.extract_activity.jsonSchema,
+      "onboarding_setup",
+      aiCases.onboarding_setup.instruction,
+      aiCases.onboarding_setup.jsonSchema,
       { text: "Resumen" },
       async () => Response.json({ ...fixtures.openai, usage }),
     );
@@ -114,9 +114,9 @@ test("adapter rejects incomplete or refused output", async () => {
           timeoutMs: 3000,
           maxOutputTokens: 256,
         },
-        "extract_activity",
-        aiCases.extract_activity.instruction,
-        aiCases.extract_activity.jsonSchema,
+        "onboarding_setup",
+        aiCases.onboarding_setup.instruction,
+        aiCases.onboarding_setup.jsonSchema,
         { text: "Resumen" },
         async () => Response.json(response),
       ),
@@ -134,9 +134,9 @@ test("adapter bounds provider response before JSON parsing", async () => {
         timeoutMs: 3000,
         maxOutputTokens: 256,
       },
-      "extract_activity",
-      aiCases.extract_activity.instruction,
-      aiCases.extract_activity.jsonSchema,
+      "onboarding_setup",
+      aiCases.onboarding_setup.instruction,
+      aiCases.onboarding_setup.jsonSchema,
       { text: "Resumen" },
       async () => new Response("x".repeat(200001)),
     ),
@@ -169,9 +169,9 @@ for (const [modelId, expected] of anthropicThinking) {
     };
     await generateWithProvider(
       { provider: "anthropic", apiKey: "k", modelId, timeoutMs: 3000, maxOutputTokens: 256 },
-      "extract_activity",
-      aiCases.extract_activity.instruction,
-      aiCases.extract_activity.jsonSchema,
+      "onboarding_setup",
+      aiCases.onboarding_setup.instruction,
+      aiCases.onboarding_setup.jsonSchema,
       { text: "Preparar un resumen" },
       fetcher,
     );
@@ -182,7 +182,7 @@ for (const [modelId, expected] of anthropicThinking) {
 // El chat razona poco (effort low) porque decide si consultar y convierte horarios a fechas.
 for (const modelId of ["claude-haiku-5-5", "claude-sonnet-5-5"]) {
   test(`anthropic ${modelId} thinks at low effort only for the assistant chat`, async () => {
-    const send = async (useCase: "assistant_chat" | "extract_activity") => {
+    const send = async (useCase: "assistant_chat" | "onboarding_setup") => {
       let body: Record<string, unknown> = {};
       const fetcher: AiFetch = async (_url, init) => {
         body = JSON.parse(String(init.body));
@@ -202,7 +202,7 @@ for (const modelId of ["claude-haiku-5-5", "claude-sonnet-5-5"]) {
     expect(chat.thinking).toEqual({ type: "adaptive" });
     expect(chat.output_config.effort).toBe("low");
     expect(chat.output_config.format).toBeDefined();
-    const other = await send("extract_activity");
+    const other = await send("onboarding_setup");
     expect(other.output_config.effort).toBeUndefined();
   });
 }

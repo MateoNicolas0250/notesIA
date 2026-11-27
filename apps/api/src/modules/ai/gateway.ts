@@ -1,7 +1,7 @@
-import type { AiFallbackReason, AiRepository, AiRouteConfig } from "@notesia/db";
+import type { AiFallbackReason, AiRepository } from "@notesia/db";
 import { withTraceSpan } from "@notesia/observability";
 import { type AiFetch, generateWithProvider } from "./adapters";
-import { type AiUseCase, aiCases, outputAgreesWithInput, redactInput } from "./cases";
+import { type AiUseCase, aiCases } from "./cases";
 import type { AiKeyCipher } from "./key-cipher";
 
 const UNTRUSTED_INPUT =
@@ -27,14 +27,7 @@ export function createAiGateway(
 ) {
   return {
     async suggest(userId: string, useCase: AiUseCase, input: unknown) {
-      const manual = async (reason: AiFallbackReason) => {
-        try {
-          await repository.recordFallback(useCase, reason);
-        } catch {
-          console.warn("AI fallback metric write failed");
-        }
-        return { kind: "manual" as const, reason };
-      };
+      const manual = (reason: AiFallbackReason) => ({ kind: "manual" as const, reason });
       const spec = aiCases[useCase];
       const parsed = spec.input.safeParse(input);
       if (!parsed.success) return { kind: "invalid_input" as const };
@@ -43,44 +36,17 @@ export function createAiGateway(
       const route = await repository.route(useCase);
       if (!route) return manual("not_configured");
       if (!cipher) return manual("not_configured");
-      const payload =
-        "redact" in spec
-          ? (spec.redact as (input: unknown) => unknown)(parsed.data)
-          : redactInput(parsed.data);
+      const payload = (spec.redact as (input: unknown) => unknown)(parsed.data);
       const instruction = `${UNTRUSTED_INPUT}${spec.instruction} (prompt v${spec.version})`;
-      type Attempt =
-        | { kind: "failed"; reason: "invalid_output" | "provider_unavailable"; usageId: string }
-        | { kind: "limited"; reason: "rate_limited" | "budget_exhausted" }
-        | {
-            kind: "suggestion";
-            useCase: AiUseCase;
-            value: unknown;
-            source: "ai";
-            requiresConfirmation: true;
-            promptVersion: number;
-          };
-      const attempt = async (
-        selected: AiRouteConfig,
-        transition?: {
-          originUsageId: string;
-          originProvider: AiRouteConfig["provider"];
-          reason: "invalid_output" | "provider_unavailable";
-        },
-      ): Promise<Attempt> => {
-        const estimatedTokens = reservationTokenBound(
-          instruction,
-          spec.jsonSchema,
-          payload,
-          selected.maxOutputTokens,
-        );
-        const reservation = await repository.reserve(
-          userId,
-          selected,
-          spec.version,
-          estimatedTokens,
-          transition,
-        );
-        if (reservation.kind !== "reserved") return { kind: "limited", reason: reservation.kind };
+      const estimatedTokens = reservationTokenBound(
+        instruction,
+        spec.jsonSchema,
+        payload,
+        route.maxOutputTokens,
+      );
+      const reservation = await repository.reserve(userId, route, spec.version, estimatedTokens);
+      if (reservation.kind !== "reserved") return manual(reservation.kind);
+      const attempt = async () => {
         const started = performance.now();
         let inputTokens = 0;
         let outputTokens = 0;
@@ -88,15 +54,15 @@ export function createAiGateway(
         let status: "success" | "error" | "invalid" | "timeout" = "error";
         try {
           const result = await withTraceSpan(
-            { name: "provider.ai", component: "provider", target: selected.provider },
+            { name: "provider.ai", component: "provider", target: route.provider },
             () =>
               generateWithProvider(
                 {
-                  provider: selected.provider,
-                  modelId: selected.modelId,
-                  apiKey: cipher.decrypt(selected.provider, selected.encryptedKey),
-                  timeoutMs: selected.timeoutMs,
-                  maxOutputTokens: selected.maxOutputTokens,
+                  provider: route.provider,
+                  modelId: route.modelId,
+                  apiKey: cipher.decrypt(route.provider, route.encryptedKey),
+                  timeoutMs: route.timeoutMs,
+                  maxOutputTokens: route.maxOutputTokens,
                 },
                 useCase,
                 instruction,
@@ -113,26 +79,26 @@ export function createAiGateway(
             decoded = JSON.parse(result.text);
           } catch {
             status = "invalid";
-            return { kind: "failed", reason: "invalid_output", usageId: reservation.id };
+            return manual("invalid_output");
           }
           const value = spec.output.safeParse(decoded);
-          if (!value.success || !outputAgreesWithInput(useCase, parsed.data, value.data)) {
+          if (!value.success) {
             status = "invalid";
-            return { kind: "failed", reason: "invalid_output", usageId: reservation.id };
+            return manual("invalid_output");
           }
           status = "success";
           return {
-            kind: "suggestion",
+            kind: "suggestion" as const,
             useCase,
             value: value.data,
-            source: "ai",
-            requiresConfirmation: true,
+            source: "ai" as const,
+            requiresConfirmation: true as const,
             promptVersion: spec.version,
           };
         } catch (error) {
           status =
             error instanceof DOMException && error.name === "TimeoutError" ? "timeout" : "error";
-          return { kind: "failed", reason: "provider_unavailable", usageId: reservation.id };
+          return manual("provider_unavailable");
         } finally {
           await repository.finish(
             reservation.id,
@@ -144,25 +110,11 @@ export function createAiGateway(
           );
         }
       };
-      const primary = await attempt(route);
-      if (primary.kind === "suggestion")
-        return (await repository.hasCurrentConsent(userId))
-          ? primary
-          : { kind: "consent_required" as const };
-      if (primary.kind === "limited") return manual(primary.reason);
-      if (!route.alternate) return manual(primary.reason);
-      if (!(await repository.hasCurrentConsent(userId)))
+      const outcome = await attempt();
+      // El consentimiento puede revocarse mientras el proveedor responde.
+      if (outcome.kind === "suggestion" && !(await repository.hasCurrentConsent(userId)))
         return { kind: "consent_required" as const };
-      const secondary = await attempt(route.alternate, {
-        originUsageId: primary.usageId,
-        originProvider: route.provider,
-        reason: primary.reason,
-      });
-      if (secondary.kind === "suggestion")
-        return (await repository.hasCurrentConsent(userId))
-          ? secondary
-          : { kind: "consent_required" as const };
-      return manual(secondary.reason);
+      return outcome;
     },
   };
 }

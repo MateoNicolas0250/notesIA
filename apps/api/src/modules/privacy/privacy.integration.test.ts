@@ -83,37 +83,28 @@ beforeAll(async () => {
   );
   const ai = createAiRepository(authPool);
   const aiKeyCipher = createAiKeyCipher(crypto.getRandomValues(new Uint8Array(32)).toBase64());
+  // Un proveedor falso: responde como el chat o como la configuración inicial, según el caso.
   const fakeAiFetch = async (input: string, init: RequestInit) => {
-    outboundAi.push({ url: String(input), body: JSON.parse(String(init?.body)) });
+    outboundAi.push({ url: String(input), body: JSON.parse(String(init.body)) });
+    const onboarding = String(init.body).includes("asistente de bienvenida");
+    const text = JSON.stringify(
+      onboarding
+        ? {
+            reply: "¿Qué días puedes estudiar?",
+            complete: false,
+            draft: { studyHours: [], maxDailyMinutes: null, commitments: [] },
+          }
+        : { reply: "Empieza por el resumen de biología.", actions: [], queries: [] },
+    );
     if (String(input).includes("anthropic.com"))
       return Response.json({
         stop_reason: "end_turn",
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({
-              title: "Resumen de biología",
-              description: "Preparar un resumen",
-            }),
-          },
-        ],
+        content: [{ type: "text", text }],
         usage: { input_tokens: 21, output_tokens: 14 },
       });
     return Response.json({
       status: "completed",
-      output: [
-        {
-          content: [
-            {
-              type: "output_text",
-              text: JSON.stringify({
-                title: "Resumen de biología",
-                description: "Preparar un resumen",
-              }),
-            },
-          ],
-        },
-      ],
+      output: [{ content: [{ type: "output_text", text }] }],
       usage: { input_tokens: 21, output_tokens: 14 },
     });
   };
@@ -683,7 +674,7 @@ test("only an administrator can publish documents and each action is audited", a
   expect(providersBody).not.toContain(aiKey);
   expect(JSON.parse(providersBody)).toMatchObject([{ provider: "openai", keyConfigured: true }]);
   const storedKey = await seed.query<{ key: Buffer }>(
-    "SELECT clave_cifrada AS key FROM dominio.proveedores_ia WHERE proveedor = 'openai'",
+    "SELECT clave_cifrada AS key FROM dominio.configuracion_ia WHERE clave = 'openai'",
   );
   expect(storedKey.rows[0]?.key.toString()).not.toContain(aiKey);
   const route = {
@@ -696,7 +687,21 @@ test("only an administrator can publish documents and each action is audited", a
     outputPriceUsdPerMillion: "1.25",
     enabled: true,
   };
-  const routePath = "/v1/admin/ai/routes/extract_activity";
+  const routePath = "/v1/admin/ai/routes/assistant_chat";
+  // Los casos sin pantalla y el proveedor de respaldo ya no se pueden configurar.
+  for (const [path, body] of [
+    ["/v1/admin/ai/routes/extract_activity", route],
+    [routePath, { ...route, alternate: null }],
+    [routePath, { ...route, alternate: { ...route, provider: "anthropic" } }],
+  ] as const) {
+    const rejected = await app.request(path, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify(body),
+    });
+    expect(rejected.status).toBe(422);
+    expect(await rejected.json()).toMatchObject({ code: "VALIDATION_FAILED" });
+  }
   expect(
     (
       await app.request(routePath, {
@@ -715,24 +720,28 @@ test("only an administrator can publish documents and each action is audited", a
       })
     ).status,
   ).toBe(422);
-  expect(
-    (await app.request(routePath, { method: "PUT", headers, body: JSON.stringify(route) })).status,
-  ).toBe(200);
+  const saved = await app.request(routePath, {
+    method: "PUT",
+    headers,
+    body: JSON.stringify(route),
+  });
+  expect(saved.status).toBe(200);
+  expect(await saved.json()).toEqual({ useCase: "assistant_chat", ...route });
   expect(
     await (await app.request("/v1/admin/ai/routes", { headers: { cookie: adminCookie } })).json(),
-  ).toMatchObject([
+  ).toEqual([
     {
-      useCase: "extract_activity",
+      useCase: "assistant_chat",
+      ...route,
       inputPriceUsdPerMillion: "0.250000",
       outputPriceUsdPerMillion: "1.250000",
     },
   ]);
-  const suggestionPath = "/v1/ai/extract_activity/suggestions";
   const suggest = () =>
-    app.request(suggestionPath, {
+    app.request("/v1/ai/assistant/turns", {
       method: "POST",
       headers: { cookie: adminCookie, "content-type": "application/json" },
-      body: JSON.stringify({ text: "Preparar resumen; escribir a estudiante@example.test" }),
+      body: JSON.stringify({ message: "Preparar resumen; escribir a estudiante@example.test" }),
     });
   expect((await suggest()).status).toBe(403);
   expect(outboundAi).toHaveLength(0);
@@ -753,10 +762,11 @@ test("only an administrator can publish documents and each action is audited", a
   const suggestion = await suggest();
   expect(suggestion.status).toBe(200);
   expect(await suggestion.json()).toMatchObject({
-    kind: "suggestion",
+    kind: "reply",
     source: "ai",
     requiresConfirmation: true,
-    value: { title: "Resumen de biología" },
+    reply: "Empieza por el resumen de biología.",
+    actions: [],
   });
   expect(outboundAi).toHaveLength(1);
   expect(JSON.stringify(outboundAi[0]?.body)).not.toContain("estudiante@example.test");
@@ -779,11 +789,9 @@ test("only an administrator can publish documents and each action is audited", a
   const usageText = await usageResponse.text();
   expect(JSON.parse(usageText)).toEqual({
     ...utcRange.rows[0],
-    fallbacks: [],
-    transitions: [],
     items: [
       {
-        useCase: "extract_activity",
+        useCase: "assistant_chat",
         provider: "openai",
         status: "success",
         requests: 1,
@@ -803,12 +811,13 @@ test("only an administrator can publish documents and each action is audited", a
   expect(usageText).not.toContain(aiKey);
   expect(usageText).not.toContain("test-model-1");
   await seed.query(
-    `UPDATE dominio.rutas_ia SET precio_entrada_usd_millon = 20,
-       precio_salida_usd_millon = 40 WHERE caso = 'extract_activity'`,
+    `UPDATE dominio.configuracion_ia SET precio_entrada_usd_millon = 20,
+       precio_salida_usd_millon = 40 WHERE clave = 'assistant_chat'`,
   );
   expect(
     await (await app.request(usagePath, { headers: { cookie: adminCookie } })).json(),
   ).toMatchObject({ items: [{ totalCostUsd: "0.000022750" }] });
+  // El consumo de un caso retirado se sigue contando.
   const unknownUsageId = crypto.randomUUID();
   await seed.query(
     `INSERT INTO dominio.uso_ia
@@ -829,6 +838,13 @@ test("only an administrator can publish documents and each action is audited", a
   ).toMatchObject({
     items: [
       {
+        useCase: "assistant_chat",
+        status: "success",
+        totalCostUsd: "0.000022750",
+        uncostedRequests: 0,
+      },
+      {
+        useCase: "extract_activity",
         status: "error",
         requests: 3,
         knownCostUsd: "0.000000000",
@@ -838,7 +854,6 @@ test("only an administrator can publish documents and each action is audited", a
         p95DurationMs: 300,
         unmeasuredRequests: 1,
       },
-      { status: "success", totalCostUsd: "0.000022750", uncostedRequests: 0 },
     ],
   });
   await seed.query("DELETE FROM dominio.uso_ia WHERE id = ANY($1::uuid[])", [
@@ -855,8 +870,14 @@ test("only an administrator can publish documents and each action is audited", a
     await (await app.request(usagePath, { headers: { cookie: adminCookie } })).json(),
   ).toMatchObject({
     items: [
-      { status: "success" },
-      { status: "unknown", requests: 1, totalCostUsd: null, unmeasuredRequests: 1 },
+      { useCase: "assistant_chat", status: "success" },
+      {
+        useCase: "extract_activity",
+        status: "unknown",
+        requests: 1,
+        totalCostUsd: null,
+        unmeasuredRequests: 1,
+      },
     ],
   });
   await seed.query("DELETE FROM dominio.uso_ia WHERE id = $1", [uncertainUsageId]);
@@ -869,8 +890,6 @@ test("only an administrator can publish documents and each action is audited", a
   ).toEqual({
     from: "2020-01-01",
     through: "2020-01-02",
-    fallbacks: [],
-    transitions: [],
     items: [],
   });
   for (const path of [
@@ -896,19 +915,23 @@ test("only an administrator can publish documents and each action is audited", a
     reason: "not_configured",
   });
   expect(outboundAi).toHaveLength(1);
+  // Una consulta sin respuesta no se guarda ni cuenta como consumo.
   expect(
     await (await app.request(usagePath, { headers: { cookie: adminCookie } })).json(),
-  ).toMatchObject({
-    fallbacks: [{ useCase: "extract_activity", reason: "not_configured", requests: 1 }],
-    transitions: [],
-  });
+  ).toMatchObject({ items: [{ status: "success", requests: 1 }] });
   expect(
     (await app.request(routePath, { method: "PUT", headers, body: JSON.stringify(route) })).status,
   ).toBe(200);
   expect((await post("/v1/me/consents/ai/revoke", adminCookie)).status).toBe(200);
   expect((await suggest()).status).toBe(403);
   expect(outboundAi).toHaveLength(1);
-  const providerTest = await app.request("/v1/admin/ai/routes/extract_activity/test", {
+  const retiredTest = await app.request("/v1/admin/ai/routes/extract_activity/test", {
+    method: "POST",
+    headers,
+    body: "{}",
+  });
+  expect(retiredTest.status).toBe(404);
+  const providerTest = await app.request("/v1/admin/ai/routes/assistant_chat/test", {
     method: "POST",
     headers: {
       cookie: adminCookie,
@@ -934,35 +957,19 @@ test("only an administrator can publish documents and each action is audited", a
   ).toBe(200);
   // Varios proveedores activos: cada uso de la IA elige el suyo.
   const active = await seed.query<{ provider: string; enabled: boolean }>(
-    "SELECT proveedor AS provider, habilitado AS enabled FROM dominio.proveedores_ia ORDER BY proveedor",
+    `SELECT clave AS provider, habilitado AS enabled FROM dominio.configuracion_ia
+     WHERE tipo = 'provider' ORDER BY clave`,
   );
   expect(active.rows).toEqual([
     { provider: "anthropic", enabled: true },
     { provider: "openai", enabled: true },
   ]);
-  const alternate = {
-    provider: "anthropic",
-    modelId: "test-alternate-1",
-    timeoutMs: 3000,
-    maxOutputTokens: 256,
-    inputPriceUsdPerMillion: "0.50",
-    outputPriceUsdPerMillion: "2.00",
-  };
   expect(
     (
-      await app.request(routePath, {
+      await app.request("/v1/admin/ai/routes/onboarding_setup", {
         method: "PUT",
         headers,
-        body: JSON.stringify({ ...route, alternate: { ...alternate, provider: "openai" } }),
-      })
-    ).status,
-  ).toBe(422);
-  expect(
-    (
-      await app.request(routePath, {
-        method: "PUT",
-        headers,
-        body: JSON.stringify({ ...route, alternate }),
+        body: JSON.stringify({ ...route, provider: "anthropic", modelId: "test-model-2" }),
       })
     ).status,
   ).toBe(200);
@@ -972,18 +979,21 @@ test("only an administrator can publish documents and each action is audited", a
         headers: { cookie: adminCookie },
       })
     ).json(),
-  ).toMatchObject([{ alternate: { provider: "anthropic" } }]);
+  ).toMatchObject([
+    { useCase: "assistant_chat", provider: "openai" },
+    { useCase: "onboarding_setup", provider: "anthropic" },
+  ]);
   expect(
     (
-      await app.request("/v1/admin/ai/routes/extract_activity/test", {
+      await app.request("/v1/admin/ai/routes/onboarding_setup/test", {
         method: "POST",
         headers,
         body: "{}",
       })
     ).status,
   ).toBe(200);
-  expect(outboundAi).toHaveLength(4);
-  expect(outboundAi[3]?.url).toContain("anthropic.com");
+  expect(outboundAi).toHaveLength(3);
+  expect(outboundAi[2]?.url).toContain("anthropic.com");
   const aiAudit = (await (
     await app.request("/v1/admin/audit", { headers: { cookie: adminCookie } })
   ).json()) as { items: Array<{ action: string; target: { provider?: string } | null }> };
@@ -1001,6 +1011,7 @@ test("only an administrator can publish documents and each action is audited", a
     "ai_provider.updated openai",
     "ai_route.tested anthropic",
     "ai_route.tested openai",
+    "ai_route.updated anthropic",
     "ai_route.updated openai",
   ]);
 

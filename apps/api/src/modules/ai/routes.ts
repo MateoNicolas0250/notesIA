@@ -1,5 +1,4 @@
 import {
-  aiSuggestionResponseSchema,
   assistantActionStateUpdateSchema,
   assistantSessionSchema,
   assistantSuggestionsSchema,
@@ -14,14 +13,13 @@ import {
   ASSISTANT_SESSION_LIMIT,
   type AssistantSessionRepository,
   type AssistantSessionRow,
-  type AssistantSuggestionRepository,
 } from "@notesia/db";
 import type { Hono } from "hono";
 import { z } from "zod";
 import { runAssistantTurn } from "./assistant";
-import { aiCases, aiUseCaseSchema } from "./cases";
 import type { AiGateway } from "./gateway";
 import { runOnboardingTurn } from "./onboarding";
+import { randomSuggestions } from "./suggestions";
 
 type Dependencies = {
   getSession(headers: Headers): Promise<{ user: { id: string } } | null>;
@@ -29,7 +27,6 @@ type Dependencies = {
   context: AiContextRepository;
   /** Conversaciones guardadas en el servidor; sin esto, el chat no guarda nada. */
   sessions?: AssistantSessionRepository;
-  suggestions?: AssistantSuggestionRepository;
 };
 
 type SessionEntry = AssistantSessionRow["content"][number];
@@ -61,16 +58,14 @@ function error(status: 401 | 403 | 404 | 409 | 422, code: string, title: string)
 }
 
 export function registerAiRoutes(app: Hono, dependencies: Dependencies) {
-  // Tres sugerencias al azar entre las activas, para empezar a conversar.
-  const suggestions = dependencies.suggestions;
-  if (suggestions)
-    app.get("/v1/ai/assistant/suggestions", async (c) => {
-      const session = await dependencies.getSession(c.req.raw.headers);
-      if (!session) return error(401, "AUTH_REQUIRED", "Inicia sesión para continuar.");
-      return c.json(assistantSuggestionsSchema.parse({ items: await suggestions.random(3) }), 200, {
-        "Cache-Control": "no-store",
-      });
+  // Tres sugerencias al azar de la lista fija, para empezar a conversar.
+  app.get("/v1/ai/assistant/suggestions", async (c) => {
+    const session = await dependencies.getSession(c.req.raw.headers);
+    if (!session) return error(401, "AUTH_REQUIRED", "Inicia sesión para continuar.");
+    return c.json(assistantSuggestionsSchema.parse({ items: randomSuggestions(3) }), 200, {
+      "Cache-Control": "no-store",
     });
+  });
 
   const sessions = dependencies.sessions;
   if (sessions) {
@@ -183,47 +178,5 @@ export function registerAiRoutes(app: Hono, dependencies: Dependencies) {
     if (result.kind === "invalid_input")
       return error(422, "VALIDATION_FAILED", "Mensaje inválido.");
     return c.json(onboardingTurnResponseSchema.parse(result));
-  });
-
-  app.post("/v1/ai/:useCase/suggestions", async (c) => {
-    const session = await dependencies.getSession(c.req.raw.headers);
-    if (!session) return error(401, "AUTH_REQUIRED", "Inicia sesión para continuar.");
-    const useCase = aiUseCaseSchema.safeParse(c.req.param("useCase"));
-    // El chat tiene su propia ruta, que controla la conversación y las consultas.
-    if (
-      !useCase.success ||
-      useCase.data === "assistant_chat" ||
-      useCase.data === "onboarding_setup"
-    )
-      return error(422, "VALIDATION_FAILED", "Caso de uso inválido.");
-    if (!c.req.header("content-type")?.toLowerCase().startsWith("application/json"))
-      return error(422, "VALIDATION_FAILED", "Se requiere JSON.");
-    const body: unknown = await c.req.json().catch(() => null);
-    let payload: unknown = body;
-    if (useCase.data === "explain_risk") {
-      const ref = z.strictObject({ planId: z.uuid(), activityId: z.uuid() }).safeParse(body);
-      if (!ref.success) return error(422, "VALIDATION_FAILED", "Datos inválidos.");
-      const risk = await dependencies.context.risk(
-        session.user.id,
-        ref.data.planId,
-        ref.data.activityId,
-      );
-      if (risk.kind === "not_found") return error(404, "NOT_FOUND", "Riesgo no encontrado.");
-      if (risk.kind === "stale")
-        return error(409, "VERSION_CONFLICT", "El riesgo cambió. Genera otra vista previa.");
-      payload = risk.facts;
-    } else if (useCase.data === "explain_replan") {
-      const ref = z.strictObject({ planId: z.uuid() }).safeParse(body);
-      if (!ref.success) return error(422, "VALIDATION_FAILED", "Datos inválidos.");
-      payload = await dependencies.context.replan(session.user.id, ref.data.planId);
-      if (!payload) return error(404, "NOT_FOUND", "Comparación no encontrada.");
-    }
-    if (!aiCases[useCase.data].input.safeParse(payload).success)
-      return error(422, "VALIDATION_FAILED", "Datos inválidos.");
-    const result = await dependencies.gateway.suggest(session.user.id, useCase.data, payload);
-    if (result.kind === "consent_required")
-      return error(403, "AI_CONSENT_REQUIRED", "Acepta el documento vigente de IA.");
-    if (result.kind === "invalid_input") return error(422, "VALIDATION_FAILED", "Datos inválidos.");
-    return c.json(aiSuggestionResponseSchema.parse(result));
   });
 }

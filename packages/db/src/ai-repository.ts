@@ -2,14 +2,16 @@ import type { Pool } from "pg";
 import { recordAdminAudit } from "./audit";
 
 export type AiProviderName = "openai" | "anthropic" | "deepseek";
-export type AiUseCaseName =
+/** Casos que el panel configura y el gateway ejecuta. */
+export type AiUseCaseName = "assistant_chat" | "onboarding_setup";
+/** uso_ia conserva también el consumo de los casos retirados. */
+export type AiUsageUseCaseName =
+  | AiUseCaseName
   | "extract_activity"
   | "estimate_duration"
   | "explain_risk"
   | "explain_replan"
-  | "propose_subtasks"
-  | "assistant_chat"
-  | "onboarding_setup";
+  | "propose_subtasks";
 export type AiRouteConfig = {
   useCase: AiUseCaseName;
   provider: AiProviderName;
@@ -21,15 +23,6 @@ export type AiRouteConfig = {
   inputPriceUsdPerMillion: string | null;
   outputPriceUsdPerMillion: string | null;
 };
-export type AiConfiguredRoute = AiRouteConfig & { alternate: AiRouteConfig | null };
-export type AiAlternateConfig = Omit<
-  AiRouteConfig,
-  | "useCase"
-  | "encryptedKey"
-  | "dailyBudgetTokens"
-  | "inputPriceUsdPerMillion"
-  | "outputPriceUsdPerMillion"
-> & { inputPriceUsdPerMillion: string; outputPriceUsdPerMillion: string };
 export type AiUsageStatus = "success" | "error" | "invalid" | "timeout";
 export type AiFallbackReason =
   | "not_configured"
@@ -45,56 +38,21 @@ function safeTotal(value: string) {
   return number;
 }
 
+/** Cada uso con la fila de su proveedor; solo las filas de uso tienen proveedor. */
+const routeSource = `FROM dominio.configuracion_ia u
+  JOIN dominio.configuracion_ia p ON p.clave = u.proveedor_clave`;
+const routeSettings = `u.clave AS "useCase", p.clave AS provider, u.modelo_id AS "modelId",
+  u.tiempo_limite_ms AS "timeoutMs", u.maximo_salida_tokens AS "maxOutputTokens",
+  u.presupuesto_diario_tokens AS "dailyBudgetTokens",
+  u.precio_entrada_usd_millon::text AS "inputPriceUsdPerMillion",
+  u.precio_salida_usd_millon::text AS "outputPriceUsdPerMillion"`;
+const providerSource = "FROM dominio.configuracion_ia WHERE clave = $1 AND tipo = 'provider'";
+
 export function createAiRepository(pool: Pool) {
   return {
-    async recordFallback(useCase: AiUseCaseName, reason: AiFallbackReason) {
-      await pool.query(
-        `INSERT INTO dominio.sin_respuesta_ia (id, caso, motivo) VALUES ($1,$2,$3)`,
-        [crypto.randomUUID(), useCase, reason],
-      );
-    },
-    async fallbackSummary(from: string, through: string) {
-      const result = await pool.query<{
-        useCase: AiUseCaseName;
-        reason: AiFallbackReason;
-        requests: string;
-      }>(
-        `SELECT caso AS "useCase", motivo AS reason, count(*)::text AS requests
-         FROM dominio.sin_respuesta_ia
-         WHERE registrado_en >= ($1::date::timestamp AT TIME ZONE 'UTC')
-           AND registrado_en < ($2::date::timestamp AT TIME ZONE 'UTC')
-         GROUP BY caso, motivo ORDER BY caso, motivo`,
-        [from, through],
-      );
-      return result.rows.map((row) => ({
-        useCase: row.useCase,
-        reason: row.reason,
-        requests: safeTotal(row.requests),
-      }));
-    },
-    async transitionSummary(from: string, through: string) {
-      const result = await pool.query<{
-        useCase: AiUseCaseName;
-        fromProvider: AiProviderName;
-        toProvider: AiProviderName;
-        reason: "invalid_output" | "provider_unavailable";
-        requests: string;
-      }>(
-        `SELECT caso AS "useCase", proveedor_origen AS "fromProvider",
-           proveedor_destino AS "toProvider", motivo AS reason,
-           count(*)::text AS requests
-         FROM dominio.transiciones_ia
-         WHERE registrado_en >= ($1::date::timestamp AT TIME ZONE 'UTC')
-           AND registrado_en < ($2::date::timestamp AT TIME ZONE 'UTC')
-         GROUP BY caso, proveedor_origen, proveedor_destino, motivo
-         ORDER BY caso, proveedor_origen, proveedor_destino, motivo`,
-        [from, through],
-      );
-      return result.rows.map((row) => ({ ...row, requests: safeTotal(row.requests) }));
-    },
     async usageSummary(from: string, through: string) {
       const result = await pool.query<{
-        useCase: AiUseCaseName;
+        useCase: AiUsageUseCaseName;
         provider: AiProviderName;
         status: "reserved" | "unknown" | AiUsageStatus;
         requests: string;
@@ -173,101 +131,25 @@ export function createAiRepository(pool: Pool) {
       return result.rowCount === 1;
     },
     async route(useCase: AiUseCaseName) {
-      const result = await pool.query<
-        AiRouteConfig & {
-          alternateProvider: AiProviderName | null;
-          alternateEncryptedKey: Buffer | null;
-          alternateModelId: string | null;
-          alternateTimeoutMs: number | null;
-          alternateMaxOutputTokens: number | null;
-          alternateInputPriceUsdPerMillion: string | null;
-          alternateOutputPriceUsdPerMillion: string | null;
-        }
-      >(
-        `SELECT r.caso AS "useCase", p.proveedor AS provider,
-           p.clave_cifrada AS "encryptedKey", r.modelo_id AS "modelId",
-           r.tiempo_limite_ms AS "timeoutMs", r.maximo_salida_tokens AS "maxOutputTokens",
-           r.presupuesto_diario_tokens AS "dailyBudgetTokens",
-           r.precio_entrada_usd_millon::text AS "inputPriceUsdPerMillion",
-           r.precio_salida_usd_millon::text AS "outputPriceUsdPerMillion",
-           pa.proveedor AS "alternateProvider", pa.clave_cifrada AS "alternateEncryptedKey",
-           r.modelo_alterno_id AS "alternateModelId",
-           r.tiempo_limite_alterno_ms AS "alternateTimeoutMs",
-           r.maximo_salida_alterno_tokens AS "alternateMaxOutputTokens",
-           r.precio_entrada_alterno_usd_millon::text AS "alternateInputPriceUsdPerMillion",
-           r.precio_salida_alterno_usd_millon::text AS "alternateOutputPriceUsdPerMillion"
-         FROM dominio.rutas_ia r JOIN dominio.proveedores_ia p ON p.id = r.proveedor_id
-         LEFT JOIN dominio.proveedores_ia pa ON pa.id = r.proveedor_alterno_id AND pa.habilitado
-         WHERE r.caso = $1 AND r.habilitado AND p.habilitado`,
-        [useCase],
-      );
-      const row = result.rows[0];
-      if (!row) return null;
-      const alternate =
-        row.alternateProvider &&
-        row.alternateEncryptedKey &&
-        row.alternateModelId &&
-        row.alternateTimeoutMs &&
-        row.alternateMaxOutputTokens
-          ? {
-              useCase: row.useCase,
-              provider: row.alternateProvider,
-              encryptedKey: row.alternateEncryptedKey,
-              modelId: row.alternateModelId,
-              timeoutMs: row.alternateTimeoutMs,
-              maxOutputTokens: row.alternateMaxOutputTokens,
-              dailyBudgetTokens: row.dailyBudgetTokens,
-              inputPriceUsdPerMillion: row.alternateInputPriceUsdPerMillion,
-              outputPriceUsdPerMillion: row.alternateOutputPriceUsdPerMillion,
-            }
-          : null;
-      return {
-        useCase: row.useCase,
-        provider: row.provider,
-        encryptedKey: row.encryptedKey,
-        modelId: row.modelId,
-        timeoutMs: row.timeoutMs,
-        maxOutputTokens: row.maxOutputTokens,
-        dailyBudgetTokens: row.dailyBudgetTokens,
-        inputPriceUsdPerMillion: row.inputPriceUsdPerMillion,
-        outputPriceUsdPerMillion: row.outputPriceUsdPerMillion,
-        alternate,
-      } satisfies AiConfiguredRoute;
-    },
-    async adminRoute(useCase: AiUseCaseName) {
       const result = await pool.query<AiRouteConfig>(
-        `SELECT r.caso AS "useCase", p.proveedor AS provider,
-           p.clave_cifrada AS "encryptedKey", r.modelo_id AS "modelId",
-           r.tiempo_limite_ms AS "timeoutMs", r.maximo_salida_tokens AS "maxOutputTokens",
-           r.presupuesto_diario_tokens AS "dailyBudgetTokens",
-           r.precio_entrada_usd_millon::text AS "inputPriceUsdPerMillion",
-           r.precio_salida_usd_millon::text AS "outputPriceUsdPerMillion"
-         FROM dominio.rutas_ia r JOIN dominio.proveedores_ia p ON p.id = r.proveedor_id
-         WHERE r.caso = $1`,
+        `SELECT ${routeSettings}, p.clave_cifrada AS "encryptedKey" ${routeSource}
+         WHERE u.clave = $1 AND u.habilitado AND p.habilitado`,
         [useCase],
       );
       return result.rows[0] ?? null;
     },
-    async adminAlternateRoute(useCase: AiUseCaseName) {
+    async adminRoute(useCase: AiUseCaseName) {
       const result = await pool.query<AiRouteConfig>(
-        `SELECT r.caso AS "useCase", p.proveedor AS provider,
-           p.clave_cifrada AS "encryptedKey", r.modelo_alterno_id AS "modelId",
-           r.tiempo_limite_alterno_ms AS "timeoutMs",
-           r.maximo_salida_alterno_tokens AS "maxOutputTokens",
-           r.presupuesto_diario_tokens AS "dailyBudgetTokens",
-           r.precio_entrada_alterno_usd_millon::text AS "inputPriceUsdPerMillion",
-           r.precio_salida_alterno_usd_millon::text AS "outputPriceUsdPerMillion"
-         FROM dominio.rutas_ia r JOIN dominio.proveedores_ia p ON p.id = r.proveedor_alterno_id
-         WHERE r.caso = $1`,
+        `SELECT ${routeSettings}, p.clave_cifrada AS "encryptedKey" ${routeSource}
+         WHERE u.clave = $1`,
         [useCase],
       );
       return result.rows[0] ?? null;
     },
     async recordTest(actorId: string, provider: AiProviderName) {
-      const configured = await pool.query<{ id: string }>(
-        "SELECT id FROM dominio.proveedores_ia WHERE proveedor = $1",
-        [provider],
-      );
+      const configured = await pool.query<{ id: string }>(`SELECT id ${providerSource}`, [
+        provider,
+      ]);
       const targetId = configured.rows[0]?.id;
       if (targetId)
         await recordAdminAudit(pool, actorId, {
@@ -291,17 +173,7 @@ export function createAiRepository(pool: Pool) {
       );
       return result.rowCount ?? 0;
     },
-    async reserve(
-      userId: string,
-      route: AiRouteConfig,
-      promptVersion: number,
-      tokens: number,
-      transition?: {
-        originUsageId: string;
-        originProvider: AiProviderName;
-        reason: "invalid_output" | "provider_unavailable";
-      },
-    ) {
+    async reserve(userId: string, route: AiRouteConfig, promptVersion: number, tokens: number) {
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
@@ -347,23 +219,6 @@ export function createAiRepository(pool: Pool) {
             route.outputPriceUsdPerMillion,
           ],
         );
-        if (transition) {
-          await client.query(
-            `INSERT INTO dominio.transiciones_ia
-             (id, uso_origen_id, uso_destino_id, caso, proveedor_origen,
-              proveedor_destino, motivo)
-             VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-            [
-              crypto.randomUUID(),
-              transition.originUsageId,
-              id,
-              route.useCase,
-              transition.originProvider,
-              route.provider,
-              transition.reason,
-            ],
-          );
-        }
         await client.query("COMMIT");
         return { kind: "reserved" as const, id };
       } catch (error) {
@@ -400,8 +255,8 @@ export function createAiRepository(pool: Pool) {
         enabled: boolean;
         updatedAt: Date;
       }>(
-        `SELECT id, proveedor AS provider, habilitado AS enabled, actualizado_en AS "updatedAt"
-         FROM dominio.proveedores_ia ORDER BY proveedor`,
+        `SELECT id, clave AS provider, habilitado AS enabled, actualizado_en AS "updatedAt"
+         FROM dominio.configuracion_ia WHERE tipo = 'provider' ORDER BY clave`,
       );
       return result.rows;
     },
@@ -415,7 +270,7 @@ export function createAiRepository(pool: Pool) {
       try {
         await client.query("BEGIN");
         const existing = await client.query<{ id: string }>(
-          "SELECT id FROM dominio.proveedores_ia WHERE proveedor = $1 FOR UPDATE",
+          `SELECT id ${providerSource} FOR UPDATE`,
           [provider],
         );
         const id = existing.rows[0]?.id ?? crypto.randomUUID();
@@ -425,14 +280,14 @@ export function createAiRepository(pool: Pool) {
         }
         if (existing.rowCount) {
           await client.query(
-            `UPDATE dominio.proveedores_ia SET clave_cifrada = coalesce($2, clave_cifrada),
+            `UPDATE dominio.configuracion_ia SET clave_cifrada = coalesce($2, clave_cifrada),
                habilitado = $3, actualizado_en = now() WHERE id = $1`,
             [id, encryptedKey, enabled],
           );
         } else {
           await client.query(
-            `INSERT INTO dominio.proveedores_ia (id, proveedor, clave_cifrada, habilitado)
-             VALUES ($1,$2,$3,$4)`,
+            `INSERT INTO dominio.configuracion_ia (id, clave, tipo, clave_cifrada, habilitado)
+             VALUES ($1,$2,'provider',$3,$4)`,
             [id, provider, encryptedKey, enabled],
           );
         }
@@ -451,33 +306,8 @@ export function createAiRepository(pool: Pool) {
       }
     },
     async listRoutes() {
-      const result = await pool.query<{
-        useCase: AiUseCaseName;
-        provider: AiProviderName;
-        modelId: string;
-        timeoutMs: number;
-        maxOutputTokens: number;
-        dailyBudgetTokens: number;
-        inputPriceUsdPerMillion: string | null;
-        outputPriceUsdPerMillion: string | null;
-        enabled: boolean;
-        alternate: AiAlternateConfig | null;
-      }>(
-        `SELECT r.caso AS "useCase", p.proveedor AS provider, r.modelo_id AS "modelId",
-           r.tiempo_limite_ms AS "timeoutMs", r.maximo_salida_tokens AS "maxOutputTokens",
-           r.presupuesto_diario_tokens AS "dailyBudgetTokens", r.habilitado AS enabled,
-           r.precio_entrada_usd_millon::text AS "inputPriceUsdPerMillion",
-           r.precio_salida_usd_millon::text AS "outputPriceUsdPerMillion",
-           CASE WHEN pa.id IS NULL THEN NULL ELSE json_build_object(
-             'provider', pa.proveedor, 'modelId', r.modelo_alterno_id,
-             'timeoutMs', r.tiempo_limite_alterno_ms,
-             'maxOutputTokens', r.maximo_salida_alterno_tokens,
-             'inputPriceUsdPerMillion', r.precio_entrada_alterno_usd_millon::text,
-             'outputPriceUsdPerMillion', r.precio_salida_alterno_usd_millon::text
-           ) END AS alternate
-         FROM dominio.rutas_ia r JOIN dominio.proveedores_ia p ON p.id = r.proveedor_id
-         LEFT JOIN dominio.proveedores_ia pa ON pa.id = r.proveedor_alterno_id
-         ORDER BY r.caso`,
+      const result = await pool.query<Omit<AiRouteConfig, "encryptedKey"> & { enabled: boolean }>(
+        `SELECT ${routeSettings}, u.habilitado AS enabled ${routeSource} ORDER BY u.clave`,
       );
       return result.rows;
     },
@@ -493,56 +323,36 @@ export function createAiRepository(pool: Pool) {
         inputPriceUsdPerMillion: string;
         outputPriceUsdPerMillion: string;
         enabled: boolean;
-        alternate?: AiAlternateConfig | null;
       },
     ) {
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
         const provider = await client.query<{ id: string }>(
-          "SELECT id FROM dominio.proveedores_ia WHERE proveedor = $1 FOR UPDATE",
+          `SELECT id ${providerSource} FOR UPDATE`,
           [route.provider],
         );
         if (!provider.rows[0]) {
           await client.query("ROLLBACK");
           return false;
         }
-        const alternate = route.alternate ?? null;
-        const alternateProvider = alternate
-          ? await client.query<{ id: string }>(
-              "SELECT id FROM dominio.proveedores_ia WHERE proveedor = $1 FOR UPDATE",
-              [alternate.provider],
-            )
-          : null;
-        if (alternate && !alternateProvider?.rows[0]) {
-          await client.query("ROLLBACK");
-          return false;
-        }
         await client.query(
-          `INSERT INTO dominio.rutas_ia
-           (caso, proveedor_id, modelo_id, tiempo_limite_ms, maximo_salida_tokens,
+          `INSERT INTO dominio.configuracion_ia
+           (clave, tipo, proveedor_clave, modelo_id, tiempo_limite_ms, maximo_salida_tokens,
             presupuesto_diario_tokens, habilitado, precio_entrada_usd_millon,
-            precio_salida_usd_millon, proveedor_alterno_id, modelo_alterno_id,
-            tiempo_limite_alterno_ms, maximo_salida_alterno_tokens,
-            precio_entrada_alterno_usd_millon, precio_salida_alterno_usd_millon)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-           ON CONFLICT (caso) DO UPDATE SET proveedor_id = EXCLUDED.proveedor_id,
+            precio_salida_usd_millon)
+           VALUES ($1,'use',$2,$3,$4,$5,$6,$7,$8,$9)
+           ON CONFLICT (clave) DO UPDATE SET proveedor_clave = EXCLUDED.proveedor_clave,
              modelo_id = EXCLUDED.modelo_id, tiempo_limite_ms = EXCLUDED.tiempo_limite_ms,
              maximo_salida_tokens = EXCLUDED.maximo_salida_tokens,
              presupuesto_diario_tokens = EXCLUDED.presupuesto_diario_tokens,
              habilitado = EXCLUDED.habilitado,
              precio_entrada_usd_millon = EXCLUDED.precio_entrada_usd_millon,
              precio_salida_usd_millon = EXCLUDED.precio_salida_usd_millon,
-             proveedor_alterno_id = EXCLUDED.proveedor_alterno_id,
-             modelo_alterno_id = EXCLUDED.modelo_alterno_id,
-             tiempo_limite_alterno_ms = EXCLUDED.tiempo_limite_alterno_ms,
-             maximo_salida_alterno_tokens = EXCLUDED.maximo_salida_alterno_tokens,
-             precio_entrada_alterno_usd_millon = EXCLUDED.precio_entrada_alterno_usd_millon,
-             precio_salida_alterno_usd_millon = EXCLUDED.precio_salida_alterno_usd_millon,
              actualizado_en = now()`,
           [
             route.useCase,
-            provider.rows[0].id,
+            route.provider,
             route.modelId,
             route.timeoutMs,
             route.maxOutputTokens,
@@ -550,12 +360,6 @@ export function createAiRepository(pool: Pool) {
             route.enabled,
             route.inputPriceUsdPerMillion,
             route.outputPriceUsdPerMillion,
-            alternateProvider?.rows[0]?.id ?? null,
-            alternate?.modelId ?? null,
-            alternate?.timeoutMs ?? null,
-            alternate?.maxOutputTokens ?? null,
-            alternate?.inputPriceUsdPerMillion ?? null,
-            alternate?.outputPriceUsdPerMillion ?? null,
           ],
         );
         await recordAdminAudit(client, actorId, {

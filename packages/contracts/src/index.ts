@@ -176,14 +176,16 @@ export const adminAuditPageSchema = z.object({
 });
 
 export const aiProviderSchema = z.enum(["openai", "anthropic", "deepseek"]);
-export const aiUseCaseSchema = z.enum([
+/** Casos que el panel configura y que usa la app: el asistente y la configuración inicial. */
+export const aiUseCaseSchema = z.enum(["assistant_chat", "onboarding_setup"]);
+/** El consumo registrado conserva también los casos retirados. */
+export const aiUsageUseCaseSchema = z.enum([
+  ...aiUseCaseSchema.options,
   "extract_activity",
   "estimate_duration",
   "explain_risk",
   "explain_replan",
   "propose_subtasks",
-  "assistant_chat",
-  "onboarding_setup",
 ]);
 export const aiFallbackReasonSchema = z.enum([
   "not_configured",
@@ -192,75 +194,12 @@ export const aiFallbackReasonSchema = z.enum([
   "invalid_output",
   "provider_unavailable",
 ]);
-const aiSuggestionMetadataSchema = z.object({
-  kind: z.literal("suggestion"),
-  source: z.literal("ai"),
-  requiresConfirmation: z.literal(true),
-  promptVersion: z.number().int().positive(),
-});
-export const aiSuggestionResponseSchema = z.union([
-  z.object({ kind: z.literal("manual"), reason: aiFallbackReasonSchema }),
-  aiSuggestionMetadataSchema.extend({
-    useCase: z.literal("extract_activity"),
-    value: z.strictObject({
-      title: z.string().trim().min(1).max(160),
-      description: z.string().trim().max(1000),
-    }),
-  }),
-  aiSuggestionMetadataSchema.extend({
-    useCase: z.literal("estimate_duration"),
-    value: z.strictObject({
-      minutes: z.number().int().min(5).max(480),
-      reason: z.string().trim().min(1).max(300),
-    }),
-  }),
-  aiSuggestionMetadataSchema.extend({
-    useCase: z.literal("explain_risk"),
-    value: z.strictObject({
-      level: z.enum(["low", "medium", "high"]),
-      explanation: z.string().trim().min(1).max(500),
-    }),
-  }),
-  aiSuggestionMetadataSchema.extend({
-    useCase: z.literal("explain_replan"),
-    value: z.strictObject({ explanation: z.string().trim().min(1).max(500) }),
-  }),
-  aiSuggestionMetadataSchema.extend({
-    useCase: z.literal("propose_subtasks"),
-    value: z.strictObject({
-      subtasks: z.array(z.string().trim().min(1).max(160)).min(1).max(8),
-    }),
-  }),
-]);
-export type AiSuggestionResponse = z.infer<typeof aiSuggestionResponseSchema>;
 export const adminAiUsageSchema = z.object({
   from: z.iso.date(),
   through: z.iso.date(),
-  fallbacks: z.array(
-    z.object({
-      useCase: aiUseCaseSchema,
-      reason: z.enum([
-        "not_configured",
-        "rate_limited",
-        "budget_exhausted",
-        "invalid_output",
-        "provider_unavailable",
-      ]),
-      requests: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-    }),
-  ),
-  transitions: z.array(
-    z.object({
-      useCase: aiUseCaseSchema,
-      fromProvider: aiProviderSchema,
-      toProvider: aiProviderSchema,
-      reason: z.enum(["invalid_output", "provider_unavailable"]),
-      requests: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-    }),
-  ),
   items: z.array(
     z.object({
-      useCase: aiUseCaseSchema,
+      useCase: aiUsageUseCaseSchema,
       provider: aiProviderSchema,
       status: z.enum(["reserved", "success", "error", "invalid", "timeout", "unknown"]),
       requests: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
@@ -348,29 +287,16 @@ const aiModelIdSchema = z
   .regex(/^[A-Za-z0-9._:/-]+$/)
   .refine((value) => !/(?:^|[-_/])latest$/i.test(value));
 const aiPriceSchema = z.string().regex(/^(?:0|[1-9]\d{0,5})(?:\.\d{1,6})?$/);
-export const adminAiAlternateUpdateSchema = z.strictObject({
+export const adminAiRouteUpdateSchema = z.strictObject({
   provider: aiProviderSchema,
   modelId: aiModelIdSchema,
   timeoutMs: z.number().int().min(1000).max(30000),
   maxOutputTokens: z.number().int().min(64).max(2048),
+  dailyBudgetTokens: z.number().int().min(100).max(10000000),
   inputPriceUsdPerMillion: aiPriceSchema,
   outputPriceUsdPerMillion: aiPriceSchema,
+  enabled: z.boolean(),
 });
-export const adminAiRouteUpdateSchema = z
-  .strictObject({
-    provider: aiProviderSchema,
-    modelId: aiModelIdSchema,
-    timeoutMs: z.number().int().min(1000).max(30000),
-    maxOutputTokens: z.number().int().min(64).max(2048),
-    dailyBudgetTokens: z.number().int().min(100).max(10000000),
-    inputPriceUsdPerMillion: aiPriceSchema,
-    outputPriceUsdPerMillion: aiPriceSchema,
-    alternate: adminAiAlternateUpdateSchema.nullable().optional(),
-    enabled: z.boolean(),
-  })
-  .refine((value) => !value.alternate || value.alternate.provider !== value.provider, {
-    path: ["alternate", "provider"],
-  });
 export const adminAiRouteSchema = z.object({
   useCase: aiUseCaseSchema,
   provider: aiProviderSchema,
@@ -381,16 +307,6 @@ export const adminAiRouteSchema = z.object({
   inputPriceUsdPerMillion: aiPriceSchema.nullable(),
   outputPriceUsdPerMillion: aiPriceSchema.nullable(),
   enabled: z.boolean(),
-  alternate: z
-    .object({
-      provider: aiProviderSchema,
-      modelId: aiModelIdSchema,
-      timeoutMs: z.number().int().min(1000).max(30000),
-      maxOutputTokens: z.number().int().min(64).max(2048),
-      inputPriceUsdPerMillion: aiPriceSchema.nullable(),
-      outputPriceUsdPerMillion: aiPriceSchema.nullable(),
-    })
-    .nullable(),
 });
 export const adminAiRouteListSchema = z.array(adminAiRouteSchema);
 
@@ -1183,24 +1099,6 @@ export type AdminMe = z.infer<typeof adminMeSchema>;
 
 /** Frases de ejemplo que el chat del asistente ofrece al empezar. */
 export const assistantSuggestionsSchema = z.object({ items: z.array(z.string()).max(10) });
-export const adminAssistantSuggestionSchema = z.object({
-  id: z.uuid(),
-  text: z.string(),
-  active: z.boolean(),
-  version: z.number().int().positive(),
-  updatedAt: z.iso.datetime(),
-});
-export const adminAssistantSuggestionListSchema = z.object({
-  items: z.array(adminAssistantSuggestionSchema),
-});
-export const adminAssistantSuggestionCreateSchema = z.strictObject({
-  text: z.string().trim().min(3, "Escribe al menos 3 caracteres.").max(120),
-  active: z.boolean(),
-});
-export const adminAssistantSuggestionUpdateSchema = adminAssistantSuggestionCreateSchema.extend({
-  version: z.number().int().positive(),
-});
-export type AdminAssistantSuggestion = z.infer<typeof adminAssistantSuggestionSchema>;
 
 /** Aviso escrito desde el panel, para un estudiante (por correo) o para todos. */
 export const adminAnnouncementCreateSchema = z.strictObject({

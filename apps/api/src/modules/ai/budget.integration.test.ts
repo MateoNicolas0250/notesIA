@@ -85,7 +85,7 @@ test("concurrent cases share one per-user rate limit and each case respects its 
   const repository = createAiRepository(runtime);
   const results = await Promise.all(
     Array.from({ length: 11 }, (_, index) =>
-      repository.reserve(userA, route(index % 2 ? "extract_activity" : "propose_subtasks"), 1, 100),
+      repository.reserve(userA, route(index % 2 ? "assistant_chat" : "onboarding_setup"), 1, 100),
     ),
   );
   expect(results.filter((result) => result.kind === "reserved")).toHaveLength(10);
@@ -96,7 +96,9 @@ test("concurrent cases share one per-user rate limit and each case respects its 
   );
   expect(stored.rows[0]?.count).toBe(10);
 
-  const limited = route("explain_risk", 200);
+  // El presupuesto se cuenta por caso: se parte de un día sin consumo.
+  await seed.query("delete from dominio.uso_ia");
+  const limited = route("onboarding_setup", 200);
   expect((await repository.reserve(userB, limited, 2, 100)).kind).toBe("reserved");
   expect((await repository.reserve(userB, limited, 2, 100)).kind).toBe("reserved");
   expect((await repository.reserve(userB, limited, 2, 100)).kind).toBe("budget_exhausted");

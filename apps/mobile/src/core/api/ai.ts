@@ -52,7 +52,7 @@ export function sendOnboardingMessage(
   });
 }
 
-/** Tres sugerencias al azar para empezar a conversar; las gestiona el panel. */
+/** Tres sugerencias al azar para empezar a conversar, de la lista fija de la API. */
 export function getAssistantSuggestions() {
   return requestJson("/ai/assistant/suggestions", assistantSuggestionsSchema);
 }

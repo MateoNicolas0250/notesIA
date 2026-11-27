@@ -64,11 +64,12 @@ La migración 0070 retiró «Un día diferente» (`excepciones_disponibilidad` y
 
 | Tabla | Función |
 |---|---|
-| `configuraciones_proveedor_ia` | Conexiones a OpenAI, Anthropic o DeepSeek. |
-| `rutas_caso_uso_ia` | Modelo, límites y fallback por caso. |
+| `configuracion_ia` | Conexiones a OpenAI, Anthropic o DeepSeek y, por caso de uso (asistente y configuración inicial), su proveedor, modelo, límites y precios. |
+| `uso_ia` | Tokens, costo, latencia y estado de cada llamada, sin prompt ni respuesta. Conserva también los casos retirados. |
 | `recomendaciones_ia` | Salida estructurada y decisión. |
 | `eventos_recomendacion_ia` | Historial de aceptación/rechazo. |
-| `registros_uso_ia` | Tokens, costo, latencia y error sin prompt completo. |
+
+La migración 0072 unió `proveedores_ia` y `rutas_ia` en `configuracion_ia` y retiró el proveedor de respaldo (con `transiciones_ia`), las consultas sin respuesta (`sin_respuesta_ia`), las sugerencias editables (`sugerencias_asistente`; ahora son una lista fija en la API) y las rutas de los casos sin pantalla. Las claves se copian cifradas tal cual y cada proveedor conserva su id, que usa la auditoría. Lo retirado queda solo en el respaldo; la reversión recupera las cinco tablas con los proveedores, las dos rutas vigentes y las 50 sugerencias de 0061.
 
 ### Notificaciones y privacidad
 
@@ -78,7 +79,6 @@ La migración 0070 retiró «Un día diferente» (`excepciones_disponibilidad` y
 | `notificaciones` | Programación, envío y lectura. |
 | `anuncios` | Avisos escritos desde el panel, para un estudiante o para todos; cada uno crea una notificación por destinatario y queda en la auditoría. |
 | `sesiones_asistente` | Conversaciones con el asistente (mensajes en `contenido` jsonb); una activa por estudiante, las cerradas quedan en el servidor. |
-| `sugerencias_asistente` | Frases que el chat del asistente muestra al empezar (3 al azar entre las activas); se gestionan en el panel. |
 | `reportes` | Problemas y sugerencias del estudiante; los atiende soporte. |
 | `historial_reportes` | Creación, asignación, cambios de estado y respuestas de cada reporte. |
 | `documentos_privacidad` | Versiones de términos, privacidad e IA. |
@@ -111,7 +111,7 @@ erDiagram
     actividades ||--o{ bloques_plan : distribuye
     actividades ||--o{ evaluaciones_riesgo : evalua
     usuarios ||--o{ recomendaciones_ia : recibe
-    configuraciones_proveedor_ia ||--o{ rutas_caso_uso_ia : configura
+    configuracion_ia |o--o{ configuracion_ia : usa_proveedor
     usuarios ||--o{ notificaciones : recibe
     usuarios ||--o{ registros_consentimiento : decide
 ```
@@ -186,7 +186,12 @@ Guarda:
 
 ### Configuración IA
 
-La DB guarda `ref_secreto_credencial`, no la key. Puede apuntar a un secret manager o a un sobre cifrado administrado por servidor.
+`configuracion_ia` tiene la clave primaria `clave` y dos formas de fila fijadas por `tipo` y sus CHECK:
+
+- `provider`: `clave` es `openai`, `anthropic` o `deepseek`; lleva `id` (el afectado en la auditoría) y `clave_cifrada`, y ningún dato de uso.
+- `use`: `clave` es `assistant_chat` u `onboarding_setup`; `proveedor_clave` apunta a la fila de su proveedor y lleva modelo, límites y presupuesto; los precios pueden faltar. No lleva `id` ni clave.
+
+La DB guarda la API key como un sobre cifrado (AES-256-GCM con `AI_ENCRYPTION_KEY`, ligado al nombre del proveedor), nunca en texto. La aplicación puede leer, insertar y actualizar la tabla, no borrar.
 
 El modelo se almacena como string configurable. No se hardcodea “latest”.
 
@@ -220,8 +225,7 @@ El modelo se almacena como string configurable. No se hardcodea “latest”.
 - plazo no anterior a inicio mínimo;
 - una cuenta activa por correo;
 - una cuenta de proveedor por `(proveedor_id, cuenta_id)`;
-- `transiciones_ia` se borra en cascada con sus `uso_ia`;
-- una ruta IA por caso;
+- una fila de IA por proveedor y por caso de uso, y cada uso con un proveedor que existe;
 - un plan activo por usuario;
 - sin solapamiento de bloques activos;
 - última mutación de una actividad y su tipo, siempre juntos.

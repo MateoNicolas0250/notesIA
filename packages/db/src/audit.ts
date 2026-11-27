@@ -8,7 +8,6 @@ import type { PrivacyType } from "./privacy-repository";
  */
 type DocumentDetail = { kind: "document"; type: PrivacyType; version: number };
 type ProviderDetail = { kind: "provider"; provider: AiProviderName };
-type SuggestionDetail = { kind: "suggestion"; text: string };
 
 /** Cada acción del panel con el detalle que le corresponde. */
 export type AdminAuditEvent = { targetId: string } & (
@@ -16,13 +15,6 @@ export type AdminAuditEvent = { targetId: string } & (
   | {
       action: "ai_provider.updated" | "ai_route.updated" | "ai_route.tested";
       detail: ProviderDetail;
-    }
-  | {
-      action:
-        | "assistant_suggestion.created"
-        | "assistant_suggestion.updated"
-        | "assistant_suggestion.deleted";
-      detail: SuggestionDetail;
     }
   | {
       action:
@@ -35,7 +27,15 @@ export type AdminAuditEvent = { targetId: string } & (
       detail?: never;
     }
 );
-export type AdminAuditAction = AdminAuditEvent["action"];
+/**
+ * Acciones que se pueden leer: las que se escriben y las de las sugerencias editables, que la
+ * migración 0072 retiró. Sus filas guardan el texto en `detalle` (`kind: "suggestion"`).
+ */
+export type AdminAuditAction =
+  | AdminAuditEvent["action"]
+  | "assistant_suggestion.created"
+  | "assistant_suggestion.updated"
+  | "assistant_suggestion.deleted";
 
 /** Añade una acción del panel a la auditoría, dentro de la transacción de quien llama. */
 export async function recordAdminAudit(

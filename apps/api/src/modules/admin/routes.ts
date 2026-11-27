@@ -9,10 +9,6 @@ import {
   adminAnnouncementCreateSchema,
   adminAnnouncementPageSchema,
   adminAnnouncementSchema,
-  adminAssistantSuggestionCreateSchema,
-  adminAssistantSuggestionListSchema,
-  adminAssistantSuggestionSchema,
-  adminAssistantSuggestionUpdateSchema,
   adminAuditPageSchema,
   adminAuditSchema,
   adminDocumentCreateSchema,
@@ -48,7 +44,6 @@ import type {
   AiRepository,
   AnnouncementRepository,
   AnnouncementRow,
-  AssistantSuggestionRepository,
   ReportRepository,
 } from "@notesia/db";
 import { evaluateHealthAlerts, type HealthAlertPolicy } from "@notesia/observability";
@@ -65,7 +60,6 @@ type Dependencies = {
   } | null>;
   admin: AdminRepository;
   reports?: ReportRepository;
-  suggestions?: AssistantSuggestionRepository;
   announcements?: AnnouncementRepository;
   rateLimiter: AdminRateLimiter;
   verifyPassword(headers: Headers, password: string): Promise<boolean>;
@@ -207,61 +201,6 @@ export function registerAdminRoutes(app: Hono, dependencies: Dependencies) {
       { "Cache-Control": "no-store" },
     );
   });
-
-  if (dependencies.suggestions) {
-    const suggestions = dependencies.suggestions;
-    const toSuggestion = (row: Awaited<ReturnType<typeof suggestions.list>>[number]) =>
-      adminAssistantSuggestionSchema.parse({ ...row, updatedAt: row.updatedAt.toISOString() });
-    app.get("/v1/admin/assistant-suggestions", async (c) => {
-      const access = await authorize(c.req.raw.headers, c.req.method, dependencies);
-      if (access.response) return access.response;
-      return c.json(
-        adminAssistantSuggestionListSchema.parse({
-          items: (await suggestions.list()).map(toSuggestion),
-        }),
-        200,
-        { "Cache-Control": "no-store" },
-      );
-    });
-    app.post("/v1/admin/assistant-suggestions", async (c) => {
-      const access = await authorize(c.req.raw.headers, c.req.method, dependencies);
-      if (access.response) return access.response;
-      if (c.req.header("origin") !== dependencies.allowedOrigin)
-        return error(403, "FORBIDDEN", "Origen no permitido.");
-      const body = adminAssistantSuggestionCreateSchema.safeParse(await readJson(c.req.raw));
-      if (!body.success)
-        return error(422, "VALIDATION_FAILED", "Escribe una sugerencia de 3 a 120 caracteres.");
-      const result = await suggestions.create(access.userId as string, body.data);
-      if (result.kind === "duplicate") return error(409, "DUPLICATE", "Esa sugerencia ya existe.");
-      return c.json(toSuggestion(result.row), 201);
-    });
-    app.patch("/v1/admin/assistant-suggestions/:id", async (c) => {
-      const access = await authorize(c.req.raw.headers, c.req.method, dependencies);
-      if (access.response) return access.response;
-      if (c.req.header("origin") !== dependencies.allowedOrigin)
-        return error(403, "FORBIDDEN", "Origen no permitido.");
-      const id = z.uuid().safeParse(c.req.param("id"));
-      const body = adminAssistantSuggestionUpdateSchema.safeParse(await readJson(c.req.raw));
-      if (!id.success || !body.success)
-        return error(422, "VALIDATION_FAILED", "Escribe una sugerencia de 3 a 120 caracteres.");
-      const result = await suggestions.update(access.userId as string, id.data, body.data);
-      if (result.kind === "not_found") return error(404, "NOT_FOUND", "Sugerencia no encontrada.");
-      if (result.kind === "version_conflict")
-        return error(409, "VERSION_CONFLICT", "La sugerencia cambió; actualiza la lista.");
-      if (result.kind === "duplicate") return error(409, "DUPLICATE", "Esa sugerencia ya existe.");
-      return c.json(toSuggestion(result.row));
-    });
-    app.delete("/v1/admin/assistant-suggestions/:id", async (c) => {
-      const access = await authorize(c.req.raw.headers, c.req.method, dependencies);
-      if (access.response) return access.response;
-      if (c.req.header("origin") !== dependencies.allowedOrigin)
-        return error(403, "FORBIDDEN", "Origen no permitido.");
-      const id = z.uuid().safeParse(c.req.param("id"));
-      if (!id.success) return error(404, "NOT_FOUND", "Sugerencia no encontrada.");
-      const removed = await suggestions.remove(access.userId as string, id.data);
-      return removed ? c.body(null, 204) : error(404, "NOT_FOUND", "Sugerencia no encontrada.");
-    });
-  }
 
   if (dependencies.announcements) {
     const announcements = dependencies.announcements;
@@ -422,8 +361,6 @@ export function registerAdminRoutes(app: Hono, dependencies: Dependencies) {
       return c.json(
         adminAiUsageSchema.parse({
           ...range.data,
-          fallbacks: await ai.fallbackSummary(range.data.from, range.data.through),
-          transitions: await ai.transitionSummary(range.data.from, range.data.through),
           items: await ai.usageSummary(range.data.from, range.data.through),
         }),
       );
@@ -488,13 +425,7 @@ export function registerAdminRoutes(app: Hono, dependencies: Dependencies) {
         ...configuration,
       });
       if (!saved) return error(404, "NOT_FOUND", "Proveedor no configurado.");
-      return c.json(
-        adminAiRouteSchema.parse({
-          useCase: useCase.data,
-          ...configuration,
-          alternate: configuration.alternate ?? null,
-        }),
-      );
+      return c.json(adminAiRouteSchema.parse({ useCase: useCase.data, ...configuration }));
     });
 
     app.post("/v1/admin/ai/routes/:useCase/test", async (c) => {
@@ -508,23 +439,7 @@ export function registerAdminRoutes(app: Hono, dependencies: Dependencies) {
         return error(503, "SERVICE_UNAVAILABLE", "Falta la clave de cifrado de IA.");
       const route = await ai.adminRoute(useCase.data);
       if (!route) return error(404, "NOT_FOUND", "Ruta de IA no encontrada.");
-      const alternate = await ai.adminAlternateRoute(useCase.data);
       const synthetic = {
-        extract_activity: { text: "Preparar un resumen de biología" },
-        estimate_duration: { description: "Resumir diez páginas de biología" },
-        explain_risk: {
-          level: "medium",
-          remainingMinutes: 120,
-          availableMinutes: 90,
-          deadlineHours: 48,
-        },
-        explain_replan: {
-          movedBlocks: 2,
-          addedBlocks: 1,
-          removedBlocks: 0,
-          unscheduledMinutes: 20,
-        },
-        propose_subtasks: { description: "Preparar una exposición de biología" },
         assistant_chat: {
           message: "Tengo examen de biología el viernes a las 10, prioridad alta",
           history: [],
@@ -542,25 +457,23 @@ export function registerAdminRoutes(app: Hono, dependencies: Dependencies) {
       }[useCase.data];
       try {
         const spec = aiCases[useCase.data];
-        for (const selected of [route, alternate].filter((item) => item !== null)) {
-          const result = await generateWithProvider(
-            {
-              provider: selected.provider,
-              modelId: selected.modelId,
-              apiKey: dependencies.aiKeyCipher.decrypt(selected.provider, selected.encryptedKey),
-              timeoutMs: selected.timeoutMs,
-              maxOutputTokens: selected.maxOutputTokens,
-            },
-            useCase.data,
-            spec.instruction,
-            spec.jsonSchema,
-            synthetic,
-            dependencies.aiFetch,
-          );
-          if (!spec.output.safeParse(JSON.parse(result.text)).success)
-            return error(503, "AI_UNAVAILABLE", "El proveedor devolvió una respuesta inválida.");
-          await ai.recordTest(access.userId as string, selected.provider);
-        }
+        const result = await generateWithProvider(
+          {
+            provider: route.provider,
+            modelId: route.modelId,
+            apiKey: dependencies.aiKeyCipher.decrypt(route.provider, route.encryptedKey),
+            timeoutMs: route.timeoutMs,
+            maxOutputTokens: route.maxOutputTokens,
+          },
+          useCase.data,
+          spec.instruction,
+          spec.jsonSchema,
+          synthetic,
+          dependencies.aiFetch,
+        );
+        if (!spec.output.safeParse(JSON.parse(result.text)).success)
+          return error(503, "AI_UNAVAILABLE", "El proveedor devolvió una respuesta inválida.");
+        await ai.recordTest(access.userId as string, route.provider);
       } catch {
         return error(503, "AI_UNAVAILABLE", "No se pudo verificar el proveedor.");
       }

@@ -1,8 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import {
   createActivityRepository,
-  createAiContextRepository,
-  createAiRepository,
   createAvailabilityRepository,
   createCalendarEventRepository,
   createNotificationPreferenceRepository,
@@ -19,7 +17,6 @@ import {
 import { currentTraceContext } from "@notesia/observability";
 import { createApp } from "../../app";
 import { createAuth } from "../../auth/create-auth";
-import { createAiGateway } from "../ai/gateway";
 
 const sourceUrl = process.env.DATABASE_URL;
 if (!sourceUrl) throw new Error("DATABASE_URL is required for local integration tests");
@@ -76,11 +73,7 @@ const app = createApp(
   },
   undefined,
   undefined,
-  {
-    getSession,
-    gateway: createAiGateway(createAiRepository(pool), null),
-    context: createAiContextRepository(pool),
-  },
+  undefined,
   undefined,
   { getSession, devices: createPushDeviceRepository(pool), cipher: pushCipher },
 );
@@ -475,20 +468,6 @@ test("preview, edit, apply and history require owner and fresh source revision",
     isLocked: false,
   });
   expect(draft.risk).toHaveLength(1);
-  const riskPath = "/v1/ai/explain_risk/suggestions";
-  const riskRef = { planId: input.id, activityId };
-  const explainRisk = (cookie: string, body: unknown) =>
-    app.request(riskPath, {
-      method: "POST",
-      headers: headers(cookie),
-      body: JSON.stringify(body),
-    });
-  expect((await explainRisk(cookieA, { level: "high", remainingMinutes: 1 })).status).toBe(422);
-  expect((await explainRisk(cookieB, riskRef)).status).toBe(404);
-  const ownerRisk = await explainRisk(cookieA, riskRef);
-  // Sin documento de IA aparte basta lo aceptado al registrarse; sin proveedor, queda manual.
-  expect(ownerRisk.status).toBe(200);
-  expect(await ownerRisk.json()).toMatchObject({ kind: "manual" });
   const blockId = draft.blocks[0]?.id ?? "";
   expect(
     (await app.request(`/v1/plans/${input.id}`, { headers: { cookie: cookieB } })).status,
@@ -567,16 +546,6 @@ test("preview, edit, apply and history require owner and fresh source revision",
   expect(await next.json()).toMatchObject({
     blocks: [{ activityId, isLocked: true, startsAt: "2026-10-05T15:00:00.000Z" }],
   });
-  const replanPath = "/v1/ai/explain_replan/suggestions";
-  const explainReplan = (cookie: string, body: unknown) =>
-    app.request(replanPath, {
-      method: "POST",
-      headers: headers(cookie),
-      body: JSON.stringify(body),
-    });
-  expect((await explainReplan(cookieA, { movedBlocks: 999 })).status).toBe(422);
-  expect((await explainReplan(cookieB, { planId: nextInput.id })).status).toBe(404);
-  expect((await explainReplan(cookieA, { planId: nextInput.id })).status).toBe(200);
   expect(
     (
       await app.request(`/v1/plans/${nextInput.id}/apply`, {
@@ -898,9 +867,6 @@ test("preview, edit, apply and history require owner and fresh source revision",
       })
     ).status,
   ).toBe(200);
-  const staleRisk = await explainRisk(cookieA, { planId: nextInput.id, activityId });
-  expect(staleRisk.status).toBe(409);
-  expect(await staleRisk.json()).toMatchObject({ code: "VERSION_CONFLICT" });
   expect(
     (
       await app.request(`/v1/plans/${staleInput.id}/apply`, {
