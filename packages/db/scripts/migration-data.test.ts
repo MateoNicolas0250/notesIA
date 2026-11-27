@@ -17,17 +17,23 @@ import { createCalendarEventRepository } from "../src/calendar-event-repository"
 import { createNotificationPreferenceRepository } from "../src/notification-preference-repository";
 import { createNotificationSchedulerRepository } from "../src/notification-scheduler-repository";
 import { createPreferenceRepository } from "../src/preference-repository";
+import { createPrivacyRepository } from "../src/privacy-repository";
 import { createProfileRepository } from "../src/profile-repository";
 import { createPushDeliveryRepository } from "../src/push-delivery-repository";
 import { createRecoveryMailRepository } from "../src/recovery-mail-repository";
 import { createVerificationMailRepository } from "../src/verification-mail-repository";
+import { legalDocumentsStagingSql } from "./legal-documents-sql";
 import {
   AI_API_KEYS,
   AI_CIPHER,
   AUTH_MAIL_SECRET,
   BUSY_DAY_TITLE,
+  consentColumnsByAccount,
+  consentUser,
+  EXPECTED_CONSENTS,
   HISTORY_ACTOR,
   LAST_MUTATIONS,
+  legalDocument,
   type MigrationDataCase,
   migrationDataCases,
   PROGRESS_FROM_TIME,
@@ -2921,6 +2927,276 @@ test(
       expect((await readAppliedMigrations(db)).has(DROP_HEARTBEAT)).toBe(false);
       await migrate(db, DROP_HEARTBEAT);
       expect((await columnsByTable(db)).size).toBe(24);
+    }),
+  TIMEOUT_MS,
+);
+
+const LEGAL_IN_CODE = "0080_textos_legales_en_codigo.sql";
+const LEGAL_TABLES = ["dominio.documentos_privacidad", "dominio.consentimientos"];
+
+/** Las 22 tablas con las que queda el sistema. */
+const FINAL_TABLES = [
+  "autenticacion.almacen_seguro",
+  "autenticacion.correos_autenticacion",
+  "autenticacion.cuentas",
+  "autenticacion.segundos_factores",
+  "autenticacion.usuarios",
+  "dominio.actividades",
+  "dominio.anuncios",
+  "dominio.auditoria",
+  "dominio.bloques_plan",
+  "dominio.claves_idempotencia",
+  "dominio.configuracion_ia",
+  "dominio.dispositivos_push",
+  "dominio.eventos_calendario",
+  "dominio.notificaciones",
+  "dominio.planes",
+  "dominio.preferencias_usuario",
+  "dominio.reglas_disponibilidad",
+  "dominio.reportes",
+  "dominio.sesiones_asistente",
+  "dominio.subtareas",
+  "dominio.uso_ia",
+  "public.migraciones",
+];
+
+test(
+  "quedan exactamente las 22 tablas acordadas",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db);
+      expect([...(await columnsByTable(db)).keys()].sort()).toEqual(FINAL_TABLES);
+    }),
+  TIMEOUT_MS,
+);
+
+/** Acepta, en las tablas de antes, un documento nuevo con otro texto. */
+async function acceptAnotherText(
+  client: Client,
+  user: string,
+  content = `${legalDocument("privacy").content}\n`,
+) {
+  await client.query(
+    `with document as (
+       insert into dominio.documentos_privacidad (id, tipo, version, idioma, contenido, publicado_en)
+       values ('e3000000-0000-4000-8000-000000000001', 'privacy', 9, 'es', $2, now())
+       returning id
+     )
+     insert into dominio.consentimientos (id, usuario_id, documento_id, decision)
+     select gen_random_uuid(), $1, id, 'accepted' from document`,
+    [user, content],
+  );
+}
+
+const REFUSAL_0080 =
+  "0080 refused: current acceptances refer to texts that differ from the ones embedded in the app: " +
+  "privacy v9 es (document e3000000-0000-4000-8000-000000000001, 1 accounts)";
+
+test(
+  "0080 se niega si alguien aceptó un texto distinto, aunque sea por un salto de línea",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_HEARTBEAT);
+      await acceptAnotherText(db, consentUser(5));
+      const before = await snapshot(db);
+      await expect(migrate(db)).rejects.toThrow(REFUSAL_0080);
+      expect(await snapshot(db)).toEqual(before);
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0080 migra sin decisiones y sin documentos",
+  () =>
+    withTemporaryDatabase(async (db) => {
+      await migrate(db, DROP_HEARTBEAT);
+      await db.query(
+        `insert into autenticacion.usuarios (id, nombre, correo, correo_verificado)
+         values (gen_random_uuid(), 'Sin textos', 'empty@example.test', true)`,
+      );
+      await migrate(db);
+      expect(await consentColumnsByAccount(db)).toEqual({});
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0080 migra si hay documentos con otros textos que nadie tiene aceptados",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_HEARTBEAT);
+      await db.query("delete from dominio.consentimientos");
+      await migrate(db);
+      expect(await consentColumnsByAccount(db)).toEqual({});
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0080 espera a quien esté aceptando y se niega si lo que acepta es otro texto",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_HEARTBEAT);
+      const outcome = await migrateDuringWrite(db, LEGAL_IN_CODE, (writer) =>
+        acceptAnotherText(writer, consentUser(5)),
+      );
+      expect(outcome).toBe(REFUSAL_0080);
+      expect((await columnsByTable(db)).has("dominio.consentimientos")).toBe(true);
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0080 espera a quien esté revocando la IA y no conserva la aceptación anterior",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_HEARTBEAT);
+      const outcome = await migrateDuringWrite(db, LEGAL_IN_CODE, (writer) =>
+        writer.query(
+          `insert into dominio.consentimientos (id, usuario_id, documento_id, decision)
+           values (gen_random_uuid(), $1, $2, 'revoked')`,
+          [consentUser(1), legalDocument("ai").id],
+        ),
+      );
+      expect(outcome).toBe("migrated");
+      expect((await consentColumnsByAccount(db))[consentUser(1)]?.[5]).toBe("revoked");
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "la pantalla de auditoría muestra igual las acciones antiguas sobre documentos",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_HEARTBEAT);
+      const added = [
+        "e4000000-0000-4000-8000-000000000001",
+        "e4000000-0000-4000-8000-000000000002",
+      ];
+      await db.query(
+        `insert into dominio.auditoria (id, categoria, accion, actor_id, objetivo_id, detalle)
+         select id, 'admin', action, 'a0000000-0000-4000-8000-000000000002',
+           'd0000000-0000-4000-8000-000000000001',
+           '{"kind": "document", "type": "terms", "version": 1}'
+         from unnest($1::uuid[], array['privacy_document.created', 'privacy_document.published'])
+           as added (id, action)`,
+        [added],
+      );
+      await withApplicationPool(db, async (pool) => {
+        const before = await createAdminRepository(pool, "synthetic-secret").listAudit(null);
+        await migrate(db);
+        const after = await createAdminRepository(pool, "synthetic-secret").listAudit(null);
+        expect(after).toEqual(before);
+        expect(
+          after
+            .filter((row) => added.includes(row.id))
+            .map((row) => [row.documentType, row.documentVersion]),
+        ).toEqual([
+          ["terms", 1],
+          ["terms", 1],
+        ]);
+      });
+    }),
+  TIMEOUT_MS,
+);
+
+async function legalSchemaState(db: Client) {
+  const tables = [];
+  for (const table of [...LEGAL_TABLES, "autenticacion.usuarios"])
+    tables.push(await tableStructure(db, table));
+  const functions = await db.query(
+    `select pg_get_functiondef(oid) as definition, proacl::text as grants
+     from pg_proc where proname in ('proteger_documento_publicado', 'validar_consentimiento')
+     order by proname`,
+  );
+  const triggers = await db.query(
+    `select pg_get_triggerdef(oid) as definition from pg_trigger
+     where not tgisinternal and tgrelid = any (
+       select to_regclass(name) from unnest($1::text[]) name) order by 1`,
+    [LEGAL_TABLES],
+  );
+  const sequence = await db.query(
+    `select relacl::text as grants from pg_class
+     where oid = to_regclass('dominio.consentimientos_orden_seq')`,
+  );
+  return { tables, functions: functions.rows, triggers: triggers.rows, sequence: sequence.rows };
+}
+
+test(
+  "la reversión de 0080 recupera tablas, textos y decisiones vigentes, y vuelve a aplicarse",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_HEARTBEAT);
+      const original = await legalSchemaState(db);
+      await migrate(db, LEGAL_IN_CODE);
+      const carried = await consentColumnsByAccount(db);
+
+      // Sin los textos, que no se repiten en el SQL, se niega y no cambia nada.
+      await expect(db.query(rollbackSql(LEGAL_IN_CODE))).rejects.toThrow(
+        "0080 rollback refused: load the legal texts first",
+      );
+      await db.query("rollback");
+      await db.query(legalDocumentsStagingSql());
+      await db.query(rollbackSql(LEGAL_IN_CODE));
+      expect(await legalSchemaState(db)).toEqual(original);
+      expect((await readAppliedMigrations(db)).has(LEGAL_IN_CODE)).toBe(false);
+      // La revocación sigue siendo la última decisión: la aplicación anterior no abre la IA.
+      const latest = await db.query(
+        `select distinct on (d.tipo) d.tipo, c.decision from dominio.consentimientos c
+         join dominio.documentos_privacidad d on d.id = c.documento_id
+         where c.usuario_id = $1 order by d.tipo, c.orden desc`,
+        [consentUser(2)],
+      );
+      expect(latest.rows.map((row) => [row.tipo, row.decision])).toEqual([
+        ["ai", "revoked"],
+        ["privacy", "accepted"],
+        ["terms", "accepted"],
+      ]);
+      await withApplicationPool(db, async (pool) => {
+        await pool.query(
+          `insert into dominio.consentimientos (id, usuario_id, documento_id, decision)
+           values (gen_random_uuid(), $1, $2, 'accepted')`,
+          [consentUser(5), legalDocument("terms").id],
+        );
+      });
+      await db.query("delete from dominio.consentimientos where usuario_id = $1", [consentUser(5)]);
+
+      await migrate(db, LEGAL_IN_CODE);
+      expect(await consentColumnsByAccount(db)).toEqual(carried);
+      expect(carried).toEqual(EXPECTED_CONSENTS);
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "las decisiones que escribe la aplicación respetan la forma de las columnas",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db);
+      await withApplicationPool(db, async (pool) => {
+        const privacy = createPrivacyRepository(pool);
+        const user = consentUser(5);
+        expect(await privacy.accept(user, "d0000000-0000-4000-8000-000000000001")).toBeNull();
+        expect((await privacy.revokeAi(user))?.decision).toBeUndefined();
+        const first = await privacy.accept(user, legalDocument("ai").id);
+        expect(await privacy.accept(user, legalDocument("ai").id)).toEqual(first);
+        for (const assignment of [
+          "terminos_version = 1",
+          "privacidad_aceptada_en = now()",
+          "consentimiento_ia_decision = 'other'",
+          "consentimiento_ia_decision = null",
+          "terminos_version = 0, terminos_aceptados_en = now()",
+        ])
+          expect({
+            assignment,
+            code: await pool
+              .query(`update autenticacion.usuarios set ${assignment} where id = $1`, [user])
+              .then(
+                () => "accepted",
+                (error: { code?: string }) => error.code,
+              ),
+          }).toEqual({ assignment, code: "23514" });
+      });
     }),
   TIMEOUT_MS,
 );

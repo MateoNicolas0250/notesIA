@@ -1,10 +1,8 @@
+import { type LegalDocument, legalDocuments } from "@notesia/contracts";
 import { Fragment, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { Checkbox, Portal, Text, useTheme } from "react-native-paper";
-import type { listPrivacyDocuments } from "@/core/api/privacy";
 import { Button, Dialog } from "@/shared/paper";
-
-export type PrivacyDocument = Awaited<ReturnType<typeof listPrivacyDocuments>>[number];
 
 export const legalNames = {
   terms: "Términos de uso",
@@ -16,10 +14,14 @@ const articles = { terms: "los ", privacy: "la ", ai: "el " } as const;
 
 const order = { terms: 0, privacy: 1, ai: 2 } as const;
 
-/** Documentos que hay que aceptar para usar la app, incluido el de IA. */
-export const requiredDocuments = (documents: PrivacyDocument[]) =>
+/**
+ * Documentos que hay que aceptar para usar la app, incluido el de IA. Van dentro de la app, así
+ * que se pueden leer sin conexión; la API decide cuáles siguen vigentes.
+ */
+export const requiredDocuments = legalDocuments
+  .filter((document) => document.language === "es")
   // "los Términos de uso, la Política de privacidad y el Consentimiento de IA".
-  [...documents].sort((a, b) => order[a.type] - order[b.type]);
+  .sort((a, b) => order[a.type] - order[b.type]);
 
 /** Casilla "Acepto los … y la …" con cada nombre como enlace a su texto completo. */
 export function LegalConsentCheckbox({
@@ -28,13 +30,13 @@ export function LegalConsentCheckbox({
   onToggle,
   error,
 }: {
-  documents: PrivacyDocument[];
+  documents: readonly LegalDocument[];
   checked: boolean;
   onToggle(): void;
   error?: string;
 }) {
   const theme = useTheme();
-  const [reading, setReading] = useState<PrivacyDocument | null>(null);
+  const [reading, setReading] = useState<LegalDocument | null>(null);
   return (
     <View style={styles.block}>
       <View style={styles.row}>

@@ -1,6 +1,9 @@
 import type { Pool } from "pg";
+import { legalDocumentIdentities } from "../../contracts/src/legal-documents";
 
-const sections = [
+type Section = { name: string; sql: string; params?: readonly string[] };
+
+const sections: readonly Section[] = [
   {
     name: "account",
     sql: `SELECT id, correo AS email, suspendido_en AS "suspendedAt",
@@ -125,12 +128,19 @@ const sections = [
     ORDER BY id LIMIT $2 OFFSET $3`,
   },
   {
+    // La última decisión sobre cada documento. El texto que es cada versión está en el código.
     name: "consents",
-    sql: `SELECT c.id, c.documento_id AS "documentId",
-    d.tipo AS type, d.version, d.idioma AS language, c.decision,
-    c.registrado_en AS "recordedAt" FROM dominio.consentimientos c
-    JOIN dominio.documentos_privacidad d ON d.id = c.documento_id
-    WHERE c.usuario_id = $1 ORDER BY c.orden LIMIT $2 OFFSET $3`,
+    sql: `SELECT d.id, d.id AS "documentId", d.type, d.version, d.language, current.decision,
+    current."recordedAt" FROM autenticacion.usuarios u
+    CROSS JOIN LATERAL (VALUES
+      ('terms', u.terminos_version, 'accepted', u.terminos_aceptados_en),
+      ('privacy', u.privacidad_version, 'accepted', u.privacidad_aceptada_en),
+      ('ai', u.consentimiento_ia_version, u.consentimiento_ia_decision, u.consentimiento_ia_en)
+    ) current (type, version, decision, "recordedAt")
+    JOIN jsonb_to_recordset($4::jsonb) d(id uuid, type text, version integer, language text)
+      ON d.type = current.type AND d.version = current.version
+    WHERE u.id = $1 ORDER BY current."recordedAt", d.type LIMIT $2 OFFSET $3`,
+    params: [JSON.stringify(legalDocumentIdentities)],
   },
   {
     name: "aiUsage",
@@ -143,7 +153,7 @@ const sections = [
     registrado_en AS "recordedAt" FROM dominio.uso_ia
     WHERE usuario_id = $1 ORDER BY id LIMIT $2 OFFSET $3`,
   },
-] as const;
+];
 
 export function createAccountExportRepository(pool: Pool) {
   return {
@@ -160,6 +170,7 @@ export function createAccountExportRepository(pool: Pool) {
               userId,
               500,
               offset,
+              ...(section.params ?? []),
             ]);
             rows.push(...page.rows);
             if (page.rows.length < 500) break;
@@ -226,6 +237,7 @@ export function createAccountExportRepository(pool: Pool) {
               userId,
               50,
               offset,
+              ...(current.params ?? []),
             ]);
             if (rows.rows.length === 0) {
               controller.enqueue(encoder.encode("]"));

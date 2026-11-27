@@ -3,7 +3,6 @@
 ## Unitarias
 
 - operaciones de intervalos;
-- expansión de recurrencia;
 - resta de eventos;
 - ranking;
 - chunking;
@@ -15,9 +14,9 @@
 ## Integración
 
 - repositorios con PostgreSQL real;
-- transacción dominio + outbox;
+- transacción de dominio y colas guardadas en sus filas;
 - plan apply;
-- exclusión de bloques efectivos;
+- bloques sin solapamiento;
 - idempotencia;
 - control de versión;
 - claims del worker;
@@ -44,18 +43,17 @@ Admin:
 ## E2E críticos
 
 El backend ejecuta `apps/api/src/backend-flow.integration.test.ts` sobre una base
-PostgreSQL local aislada: registro, tres consentimientos sintéticos, organización,
-preview, aplicación, outbox, tiempo manual, riesgo y revocación de IA. El flujo
-manual sigue disponible después de revocar IA. No inserta documentos de prueba en
-`notesia_dev`.
+PostgreSQL local aislada: registro, aceptación de los tres textos incluidos, organización,
+preview, aplicación, avance, riesgo y revocación de IA. El flujo
+manual sigue disponible después de revocar IA.
 
 1. registrar y consentir;
-2. crear materia y actividad;
+2. crear actividad;
 3. definir disponibilidad;
 4. generar preview;
 5. aplicar;
-6. registrar sesión;
-7. observar riesgo/estadística;
+6. registrar avance;
+7. observar riesgo y avance semanal;
 8. revocar IA;
 9. confirmar que el flujo manual continúa.
 
@@ -74,10 +72,9 @@ manual sigue disponible después de revocar IA. No inserta documentos de prueba 
 - salida válida e inválida;
 - timeout;
 - 429;
-- fallback;
+- respuesta manual;
 - consentimiento ausente;
 - campos faltantes;
-- explicación contradictoria rechazada;
 - prompt injection;
 - presupuesto agotado.
 

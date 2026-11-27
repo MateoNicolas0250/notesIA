@@ -2,6 +2,12 @@ import { z } from "zod";
 import { avatarIds } from "./avatars.generated";
 
 export { avatarIds, defaultAvatarId } from "./avatars.generated";
+export {
+  type LegalDocument,
+  type LegalDocumentType,
+  legalDocumentIdentities,
+  legalDocuments,
+} from "./legal-documents";
 
 export const healthSchema = z.object({ status: z.literal("ok") });
 
@@ -109,26 +115,6 @@ export const accountDeletionStatusSchema = z.object({
   executeAt: z.iso.datetime(),
 });
 
-export const adminDocumentCreateSchema = z.strictObject({
-  id: z.uuid(),
-  type: z.enum(["terms", "privacy", "ai"]),
-  language: z.enum(["es", "en"]),
-  version: z.number().int().positive(),
-  content: z
-    .string()
-    .min(1)
-    .max(50000)
-    .refine((value) => value.trim().length > 0),
-});
-export const adminDocumentSchema = adminDocumentCreateSchema.extend({
-  publishedAt: z.iso.datetime().nullable(),
-  createdAt: z.iso.datetime(),
-});
-export const adminDocumentPageSchema = z.object({
-  items: z.array(adminDocumentSchema),
-  nextCursor: z.string().nullable(),
-});
-export const adminPublishSchema = z.strictObject({ confirmation: z.literal("PUBLICAR") });
 export const adminAuditSchema = z.object({
   id: z.uuid(),
   actorId: z.uuid(),

@@ -11,11 +11,7 @@ import {
   adminAnnouncementSchema,
   adminAuditPageSchema,
   adminAuditSchema,
-  adminDocumentCreateSchema,
-  adminDocumentPageSchema,
-  adminDocumentSchema,
   adminMeSchema,
-  adminPublishSchema,
   adminReportDetailSchema,
   adminReportPageSchema,
   adminReportSchema,
@@ -37,7 +33,6 @@ import {
   reportStatusSchema,
 } from "@notesia/contracts";
 import type {
-  AdminDocument,
   AdminRateLimiter,
   AdminReportRow,
   AdminRepository,
@@ -153,15 +148,6 @@ function cursorFrom<K extends "createdAt" | "recordedAt" | "assignedAt">(
 
 function encodeCursor(date: string, id: string, key: "createdAt" | "recordedAt" | "assignedAt") {
   return Buffer.from(JSON.stringify({ [key]: date, id })).toString("base64url");
-}
-
-function toDocument(row: AdminDocument) {
-  const { cursorCreatedAt: _cursorCreatedAt, ...data } = row;
-  return adminDocumentSchema.parse({
-    ...data,
-    publishedAt: row.publishedAt?.toISOString() ?? null,
-    createdAt: row.createdAt.toISOString(),
-  });
 }
 
 function toAdminReport(row: AdminReportRow) {
@@ -673,58 +659,6 @@ export function registerAdminRoutes(app: Hono, dependencies: Dependencies) {
     if (result.kind === "last_admin")
       return error(409, "LAST_ADMIN", "Debe quedar al menos un administrador.");
     return c.json({ userId: userId.data, removed: true });
-  });
-
-  app.get("/v1/admin/privacy-documents", async (c) => {
-    const access = await authorize(c.req.raw.headers, c.req.method, dependencies);
-    if (access.response) return access.response;
-    let cursor: { createdAt: string; id: string } | null;
-    try {
-      cursor = cursorFrom(c.req.query("cursor"), "createdAt");
-    } catch {
-      return error(422, "VALIDATION_FAILED", "Cursor inválido.");
-    }
-    const rows = await dependencies.admin.listDocuments(cursor);
-    const page = rows.slice(0, 20);
-    const last = page.at(-1);
-    return c.json(
-      adminDocumentPageSchema.parse({
-        items: page.map(toDocument),
-        nextCursor:
-          rows.length > 20 && last
-            ? encodeCursor(last.cursorCreatedAt, last.id, "createdAt")
-            : null,
-      }),
-    );
-  });
-
-  app.post("/v1/admin/privacy-documents", async (c) => {
-    const access = await authorize(c.req.raw.headers, c.req.method, dependencies);
-    if (access.response) return access.response;
-    if (c.req.header("origin") !== dependencies.allowedOrigin)
-      return error(403, "FORBIDDEN", "Origen no permitido.");
-    const parsed = adminDocumentCreateSchema.safeParse(await readJson(c.req.raw));
-    if (!parsed.success) return error(422, "VALIDATION_FAILED", "Documento inválido.");
-    const result = await dependencies.admin.createDocument(access.userId as string, parsed.data);
-    if (result.kind === "version_conflict")
-      return error(409, "VERSION_CONFLICT", "La versión del documento ya existe.");
-    return c.json(toDocument(result.row), 201);
-  });
-
-  app.post("/v1/admin/privacy-documents/:id/publish", async (c) => {
-    const access = await authorize(c.req.raw.headers, c.req.method, dependencies);
-    if (access.response) return access.response;
-    if (c.req.header("origin") !== dependencies.allowedOrigin)
-      return error(403, "FORBIDDEN", "Origen no permitido.");
-    const id = c.req.param("id");
-    if (!z.uuid().safeParse(id).success) return error(404, "NOT_FOUND", "Documento no encontrado.");
-    const parsed = adminPublishSchema.safeParse(await readJson(c.req.raw));
-    if (!parsed.success) return error(422, "VALIDATION_FAILED", "Confirma la publicación.");
-    const result = await dependencies.admin.publishDocument(access.userId as string, id);
-    if (result.kind === "not_found") return error(404, "NOT_FOUND", "Documento no encontrado.");
-    if (result.kind === "version_conflict")
-      return error(409, "VERSION_CONFLICT", "Hay una versión publicada más reciente.");
-    return c.json(toDocument(result.row));
   });
 
   app.get("/v1/admin/audit", async (c) => {

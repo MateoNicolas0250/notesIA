@@ -6,18 +6,22 @@ un servidor de producción.
 
 | Área | Implementación comprobada | Activación pendiente |
 |---|---|---|
-| Base y contratos | 46 migraciones, migración desde cero, restauración cifrada, Zod, Problem Details y OpenAPI generado. | Repetir migración y restauración en el entorno objetivo con su procedimiento aprobado. |
-| Auth y cuenta | Verificación de correo antes de sesión, reenvío, recuperación, sesión revocable, perfil, exportación y eliminación condicionada por política. | SMTP y URL HTTPS del entorno, textos legales y política de retención aprobada. |
-| Dominio estudiantil | Periodos, materias, actividades, cancelación, subtareas, recurrencia, eventos y agenda con aislamiento por cuenta. | Ningún pendiente de código identificado. |
-| Motor | Disponibilidad, capacidad, planificación determinística, preview editable, historial, riesgo y reprogramación manual. | Ningún pendiente de código identificado. |
-| Ejecución | Temporizador, tiempo manual, progreso, comparación estimado/real y estadísticas. | Ningún pendiente de código identificado. |
-| Offline y avisos | SQLite cifrado, outbox acotado, idempotencia, conflictos visibles, notificaciones internas y preferencias. | Ningún proveedor push externo: los avisos se consultan dentro de la app. |
-| IA | Cinco casos, salida validada, consentimiento, cuotas, tres adaptadores, proveedor alterno auditado, métricas y fallback manual. | Modelos, precios, claves y evaluación real antes de habilitar rutas. |
-| Admin | Panel funcional con TOTP, cuentas, roles, privacidad, IA, salud y auditoría. La primera cuenta admin local está provisionada. | Enrolar TOTP y repetir el bootstrap controlado en el entorno objetivo. |
+| Base y contratos | 80 migraciones (22 tablas), migración desde cero, restauración cifrada, Zod, Problem Details y OpenAPI generado. | Repetir migración y restauración en el entorno objetivo con su procedimiento aprobado. |
+| Auth y cuenta | Verificación de correo antes de sesión, reenvío, recuperación, sesión revocable, perfil, exportación y eliminación condicionada por política. | SMTP y URL HTTPS del entorno y política de retención aprobada. |
+| Dominio estudiantil | Actividades, cancelación, subtareas, horario de estudio, horas ocupadas y agenda con aislamiento por cuenta. | Ningún pendiente de código identificado. |
+| Motor | Disponibilidad, capacidad, planificación determinística, preview editable, historial de planes, riesgo (calculado sin tablas propias) y reprogramación manual. | Ningún pendiente de código identificado. |
+| Ejecución | Estado, progreso y avance semanal. | Ningún pendiente de código identificado. |
+| Offline y avisos | SQLite cifrado, outbox local acotado, idempotencia, conflictos visibles, notificaciones internas, push Android y preferencias. | Credenciales de FCM del entorno. |
+| IA | Asistente y configuración inicial, salida validada, consentimiento, cuotas, tres adaptadores, métricas y respuesta manual segura; sin proveedor de respaldo. | Modelos, precios, claves y evaluación real antes de habilitar rutas. |
+| Admin | Panel funcional con TOTP, cuentas, roles, textos legales de solo lectura, IA, avisos, reportes, salud y auditoría. La primera cuenta admin local está provisionada. | Enrolar TOTP y repetir el bootstrap controlado en el entorno objetivo. |
 | Operación | Trazas correlacionadas, alertas HTTPS firmadas, lifecycle, rendimiento, backup, escaneo de secretos y CI de toda la aplicación. | Receptor de alertas, colector de logs/trazas, límite de costo y monitoreo del entorno. |
 | Móvil nativo | Android debug instalado y probado; Android release compila con tráfico claro desactivado y firma externa; proyecto iOS contiene Keychain, deep link y dictado. | Firma de tiendas y validación iOS con Xcode/hardware Apple. |
 
 ## Estado observado en la base local
+
+Lo que sigue, hasta «Entradas necesarias», es el registro de la revisión del 2026-09-25 y
+sus cifras son de esa fecha. Después se retiraron, entre otros, el historial de actividades y
+el temporizador (`0071`), el push volvió (`0051`) y los textos legales pasaron al código (`0080`).
 
 La base persistente es `127.0.0.1:5432/notesia_dev` y registra 46 migraciones.
 Contiene una cuenta administrativa local ya verificada. No hay proveedores ni
@@ -56,7 +60,7 @@ pase completo aprobaron. En CI se usa una base y procesos exclusivos.
 ## Entradas necesarias para publicar
 
 1. URLs HTTPS finales de API, panel y restablecimiento.
-2. Textos legales y plazos de eliminación, auditoría y backups aprobados.
+2. Plazos de eliminación, auditoría y backups aprobados.
 3. Credenciales, modelos y precios de los proveedores IA que se vayan a habilitar.
 4. Receptor de alertas, secreto HMAC, origen y límite de costo aprobado.
 5. Keystore de carga Android y contraseñas entregadas como secretos

@@ -10,9 +10,7 @@ flowchart LR
     API --> DOMAIN[Casos de uso]
     API --> PLANNER[Motor determinístico]
     API --> DB[(PostgreSQL)]
-    API --> OUTBOX[(Outbox)]
-    W[Worker] --> OUTBOX
-    W --> DB
+    W[Worker] --> DB
     W --> GATEWAY[AI Gateway]
     GATEWAY --> OAI[OpenAI]
     GATEWAY --> ANT[Anthropic]
@@ -32,7 +30,7 @@ flowchart LR
 
 ### Admin
 
-- cuentas, configuración IA, documentos, auditoría y salud;
+- cuentas, configuración IA, textos legales (solo lectura), auditoría y salud;
 - no accede directamente a DB;
 - no recupera secrets guardados.
 
@@ -44,13 +42,12 @@ flowchart LR
 - casos de uso;
 - motor de planificación y riesgo;
 - contratos;
-- auditoría y outbox.
+- auditoría.
 
 ### Worker
 
 - notificaciones;
-- jobs de IA;
-- procesamiento del outbox;
+- colas de correo y envío push guardadas en sus propias tablas;
 - tareas programadas;
 - reintentos y dead-letter operativo.
 
@@ -89,7 +86,6 @@ apps/api/src/
     calendar/
     availability/
     planning/
-    time-tracking/
     risk/
     notifications/
     privacy/
@@ -103,7 +99,7 @@ Flujo pragmático:
 ```text
 route -> validator -> use case -> repository -> PostgreSQL
                          |-> domain service
-                         |-> audit/outbox
+                         |-> auditoría
 ```
 
 No crear una clase por cada función. Las abstracciones obligatorias son fronteras externas o variantes reales: DB, reloj, IDs, notificaciones, secrets y proveedores IA.
@@ -125,7 +121,6 @@ apps/mobile/src/
     calendar/
     availability/
     planning/
-    time-tracking/
     notifications/
     settings/
   shared/
@@ -150,17 +145,12 @@ sequenceDiagram
     participant API as API
     participant P as Planner
     participant DB as PostgreSQL
-    participant AI as AI Gateway
 
     U->>M: Reorganizar
     M->>API: POST /v1/plans/preview
     API->>DB: Lee actividades, disponibilidad y eventos
     API->>P: Calcula huecos y bloques
     P-->>API: Plan + riesgo + no asignado
-    opt Explicación habilitada y consentida
-        API->>AI: Explicar métricas estructuradas
-        AI-->>API: Texto validado
-    end
     API->>DB: Guarda plan draft
     API-->>M: Preview
     U->>M: Edita y acepta
@@ -176,7 +166,6 @@ Debe ser una librería pura dentro de `packages/domain/planning` con entradas/sa
 Submódulos sugeridos:
 
 - intervalos;
-- expansión de recurrencia;
 - disponibilidad;
 - ranking;
 - chunking;
@@ -197,6 +186,7 @@ Invariantes:
 
 `packages/contracts` contiene:
 
+- los textos legales vigentes (`legal-documents.ts`), única copia que usan app, API y panel;
 - schemas Zod;
 - DTO públicos;
 - tipos derivados;
@@ -254,12 +244,14 @@ Códigos estables:
 
 No filtrar stack, SQL ni respuesta cruda del proveedor.
 
-## Outbox y procesos externos
+## Colas y procesos externos
 
-La mutación de dominio y el evento outbox se insertan en la misma transacción. El worker reclama filas con `FOR UPDATE SKIP LOCKED`, usa backoff, idempotencia y límite de intentos.
+No hay tabla de outbox. Cada trabajo diferido vive en su propia fila: el envío push en
+`notificaciones` y los correos en `correos_autenticacion`. El worker reclama filas con
+`FOR UPDATE SKIP LOCKED`, usa backoff, idempotencia y límite de intentos.
 
 No se llama a IA dentro de una transacción de negocio. Los avisos internos se
-persisten en PostgreSQL mediante outbox y el móvil los consulta por la API.
+persisten en PostgreSQL y el móvil los consulta por la API.
 
 ## AI Gateway
 
@@ -311,8 +303,8 @@ apps/admin/src/
 - logs JSON estructurados;
 - request/trace ID;
 - `traceparent` W3C y contexto asíncrono entre API, PostgreSQL y worker;
-- continuidad persistida mínima en outbox y correo;
-- métricas de latencia, error, outbox, IA y costo;
+- continuidad persistida mínima en los avisos con envío push y en el correo;
+- métricas de latencia, error, colas, IA y costo;
 - OpenTelemetry o equivalente;
 - crash reporting móvil con redacción;
 - no capturar SQL, parámetros, cuerpos privados ni respuesta cruda de proveedores.

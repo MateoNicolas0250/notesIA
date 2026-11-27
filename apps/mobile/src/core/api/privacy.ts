@@ -1,14 +1,5 @@
-import {
-  consentAcceptSchema,
-  consentListSchema,
-  consentRecordSchema,
-  privacyDocumentListSchema,
-} from "@notesia/contracts";
+import { consentAcceptSchema, consentListSchema, consentRecordSchema } from "@notesia/contracts";
 import { requestJson } from "./client";
-
-export function listPrivacyDocuments(language: "es" | "en") {
-  return requestJson(`/privacy/documents?language=${language}`, privacyDocumentListSchema);
-}
 
 export function listConsents() {
   return requestJson("/me/consents", consentListSchema);

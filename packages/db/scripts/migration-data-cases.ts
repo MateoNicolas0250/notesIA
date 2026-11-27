@@ -1,9 +1,12 @@
 // Un caso por tarea que cambie datos o tablas. La prueba (migration-data.test.ts) parte de
 // 0066 con migration-data-seed.sql, añade los `seed` y aplica todo lo pendiente.
 import { expect } from "bun:test";
-import type { Client } from "pg";
+import type { Client, Pool } from "pg";
 import { createAiKeyCipher } from "../../../apps/api/src/modules/ai/key-cipher";
+import { legalDocuments } from "../../contracts/src/legal-documents";
+import { createAiRepository } from "../src/ai-repository";
 import { createAuthMailCipher } from "../src/auth-mail-crypto";
+import { createPrivacyRepository } from "../src/privacy-repository";
 import { createPushTokenCipher } from "../src/push-crypto";
 
 type Row = Record<string, unknown>;
@@ -333,6 +336,101 @@ const mailSeed = (type: MailType) =>
             repeat('${number}', 32), repeat('${number + 4}', 16))`;
         },
       )};`;
+
+/** El texto vigente que va en el código, por tipo. */
+export const legalDocument = (type: "terms" | "privacy" | "ai") => {
+  const document = legalDocuments.find((item) => item.type === type);
+  if (!document) throw new Error(`Missing legal document: ${type}`);
+  return document;
+};
+/** Cuentas sintéticas de T10, una por cada estado de consentimiento. */
+export const consentUser = (number: number) => `e1000000-0000-4000-8000-00000000000${number}`;
+/** Documentos de la semilla común, con otros textos: términos e IA. */
+const OTHER_AI = "d0000000-0000-4000-8000-000000000002";
+/** Instante sintético de una decisión: el segundo `second` del 1 de febrero de 2026. */
+const decidedAt = (second: number) => `2026-02-01T00:00:0${second}Z`;
+
+/**
+ * Los textos incluidos publicados en la base, con versiones que no siempre coinciden con las del
+ * código (decide el contenido), y las decisiones de cada cuenta en el orden en que se tomaron.
+ */
+function consentSeed() {
+  const versions = { terms: 2, privacy: 1, ai: 2 } as const;
+  const documents = (["terms", "privacy", "ai"] as const).map(
+    (type) => `('${legalDocument(type).id}', '${type}', ${versions[type]}, 'es',
+      $legal$${legalDocument(type).content}$legal$, '2026-01-02T00:00:00Z')`,
+  );
+  type Decision = [user: number, document: string, decision: string, second: number];
+  const all = (user: number): Decision[] => [
+    [user, legalDocument("terms").id, "accepted", 1],
+    [user, legalDocument("privacy").id, "accepted", 2],
+    [user, legalDocument("ai").id, "accepted", 3],
+  ];
+  const decisions: Decision[] = [
+    ...all(1),
+    ...all(2),
+    [2, legalDocument("ai").id, "revoked", 4],
+    ...all(3),
+    [3, legalDocument("ai").id, "revoked", 4],
+    [3, legalDocument("ai").id, "accepted", 5],
+    ...all(4).slice(0, 2),
+    // Manda el orden de inserción: la revocación tiene una fecha anterior a la aceptación.
+    [6, legalDocument("ai").id, "accepted", 7],
+    [6, legalDocument("ai").id, "revoked", 6],
+    // Antes aceptó otra IA, que ya no es su última decisión.
+    [4, OTHER_AI, "accepted", 1],
+    [4, OTHER_AI, "revoked", 8],
+  ];
+  return `
+    insert into autenticacion.usuarios (id, nombre, correo, correo_verificado)
+    select ('e1000000-0000-4000-8000-00000000000' || n)::uuid, 'Consentimiento ' || n,
+      'consent-' || n || '@example.test', true from generate_series(1, 6) n;
+    insert into dominio.documentos_privacidad
+      (id, tipo, version, idioma, contenido, publicado_en) values ${documents.join(",")};
+    ${decisions
+      .map(
+        ([user, document, decision, second], index) => `
+    insert into dominio.consentimientos
+      (id, usuario_id, documento_id, decision, registrado_en)
+    values ('e2000000-0000-4000-8000-${String(index).padStart(12, "0")}', '${consentUser(user)}',
+      '${document}', '${decision}', '${decidedAt(second)}');`,
+      )
+      .join("")}
+    -- La cuenta de la semilla común aceptó después los términos incluidos: su aceptación
+    -- anterior, de otro texto, es solo historial. Su última decisión de IA es una revocación
+    -- de otro texto, que no concede nada y no se puede representar.
+    insert into dominio.consentimientos (id, usuario_id, documento_id, decision, registrado_en)
+    values ('e2000000-0000-4000-8000-0000000000ff', 'a0000000-0000-4000-8000-000000000001',
+      '${legalDocument("terms").id}', 'accepted', '${decidedAt(9)}');
+  `;
+}
+
+export async function consentColumnsByAccount(db: Client) {
+  const result = await db.query<{ id: string; state: unknown[] }>(
+    `select id::text, jsonb_build_array(terminos_version, terminos_aceptados_en,
+       privacidad_version, privacidad_aceptada_en, consentimiento_ia_version,
+       consentimiento_ia_decision, consentimiento_ia_en) as state
+     from autenticacion.usuarios
+     where num_nonnulls(terminos_version, terminos_aceptados_en, privacidad_version,
+       privacidad_aceptada_en, consentimiento_ia_version, consentimiento_ia_decision,
+       consentimiento_ia_en) > 0
+     order by id`,
+  );
+  return Object.fromEntries(result.rows.map((row) => [row.id, row.state]));
+}
+
+/** `decidedAt` como lo devuelve PostgreSQL dentro de JSON, con la sesión en UTC. */
+const stored = (second: number) => `2026-02-01T00:00:0${second}+00:00`;
+const acceptedAll = [1, stored(1), 1, stored(2)] as const;
+
+export const EXPECTED_CONSENTS: Record<string, unknown[]> = {
+  "a0000000-0000-4000-8000-000000000001": [1, stored(9), null, null, null, null, null],
+  [consentUser(1)]: [...acceptedAll, 1, "accepted", stored(3)],
+  [consentUser(2)]: [...acceptedAll, 1, "revoked", stored(4)],
+  [consentUser(3)]: [...acceptedAll, 1, "accepted", stored(5)],
+  [consentUser(4)]: [...acceptedAll, null, null, null],
+  [consentUser(6)]: [null, null, null, null, 1, "revoked", stored(6)],
+};
 
 export const migrationDataCases: MigrationDataCase[] = [
   {
@@ -1066,6 +1164,54 @@ export const migrationDataCases: MigrationDataCase[] = [
       );
       expect(protectedColumns).toEqual([]);
       expect(columns.rows).toHaveLength(10);
+    },
+  },
+  {
+    name: "T10: los textos legales van en el código y la cuenta guarda la última decisión",
+    // Todo aceptado, IA revocada, revocada y aceptada otra vez, sin decisión de IA, sin ninguna
+    // decisión (cuenta 5), orden contrario a las fechas y decisiones sobre otros textos.
+    seed: consentSeed(),
+    removes: ["dominio.documentos_privacidad", "dominio.consentimientos"],
+    verify: async (db) => {
+      expect(await consentColumnsByAccount(db)).toEqual(EXPECTED_CONSENTS);
+      const privacy = createPrivacyRepository(db as unknown as Pool);
+      const ai = createAiRepository(db as unknown as Pool);
+      const access = [];
+      for (const number of [1, 2, 3, 4, 5, 6])
+        access.push([
+          await privacy.missingRequired(consentUser(number), "es"),
+          await ai.hasCurrentConsent(consentUser(number)),
+        ]);
+      expect(access).toEqual([
+        [false, true],
+        [true, false],
+        [false, true],
+        [true, false],
+        [true, false],
+        [true, false],
+      ]);
+      expect(
+        (await privacy.currentConsents(consentUser(2))).map((consent) => ({
+          ...consent,
+          recordedAt: consent.recordedAt.toISOString(),
+        })),
+      ).toEqual(
+        (
+          [
+            ["ai", "revoked", 4],
+            ["privacy", "accepted", 2],
+            ["terms", "accepted", 1],
+          ] as const
+        ).map(([type, decision, second]) => ({
+          id: legalDocument(type).id,
+          documentId: legalDocument(type).id,
+          type,
+          version: 1,
+          language: "es",
+          decision,
+          recordedAt: `2026-02-01T00:00:0${second}.000Z`,
+        })),
+      );
     },
   },
 ];

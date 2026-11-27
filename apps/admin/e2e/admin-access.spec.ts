@@ -165,25 +165,6 @@ test("an authenticated administrator can open every functional section", async (
       });
       return;
     }
-    if (path === "/v1/admin/privacy-documents") {
-      await route.fulfill({
-        json: {
-          items: [
-            {
-              id: "33333333-3333-4333-8333-333333333333",
-              type: "privacy",
-              language: "es",
-              version: 1,
-              content: "Texto aprobado de prueba",
-              publishedAt: null,
-              createdAt: "2026-09-24T05:00:00.000Z",
-            },
-          ],
-          nextCursor: null,
-        },
-      });
-      return;
-    }
     if (path === "/v1/admin/ai/providers") {
       await route.fulfill({
         json: [

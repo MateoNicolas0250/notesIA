@@ -90,7 +90,9 @@ nuevas), `0076` une los correos de recuperación y verificación en
 `0078` pasa el perfil, la revisión y el estado del planificador a la cuenta y une las
 preferencias de avisos en `preferencias_usuario` (25 tablas); desde ella solo la zona
 horaria del perfil hace replanificar. `0079` retira el latido del worker (24 tablas) e
-impide a la aplicación cambiar `clave`, `tipo` o `id` de la configuración de IA. Los
+impide a la aplicación cambiar `clave`, `tipo` o `id` de la configuración de IA. `0080` pasa
+los textos legales al código y la última decisión sobre cada uno a la cuenta (22 tablas;
+ver «Textos legales (0080)»). Los
 ejecutores abren siempre la transacción en `read committed`.
 Las cinco se aplican con la API y el worker detenidos, conservan todos los datos y tienen
 reversión en `packages/db/rollback`, que se ejecuta de la más nueva a la más antigua con
@@ -252,8 +254,8 @@ Diferencias del trabajo restante respecto a antes de migrar:
 | Caso | Diferencia |
 |---|---|
 | Estimación de hasta 100 min | Ninguna. |
-| Estimación mayor | Puede quedar hasta `ceil(estimación / 100) − 1` min más, nunca menos: 2 min hasta 240 de estimación, 4 hasta 480 y 14 hasta 1440. |
-| Tiempo registrado igual o mayor que lo estimado | Antes no se planificaba. Ahora queda al 99 % con `ceil(estimación / 100)` min (1 min hasta 100; 15 con 1440). Si es menos que la sesión mínima aparece sin ubicar y, con fecha límite, en riesgo alto (puede generar un aviso). Se resuelve completando la tarea. |
+| Estimación mayor | Puede quedar hasta `ceil(estimación / 100) − 1` min más, nunca menos: 2 min hasta 240 de estimación, 4 hasta 480 y 14 hasta 1440. La cota de 14 min solo vale para estimaciones de hasta 1440; por encima crece con esa misma fórmula. |
+| Tiempo registrado igual o mayor que lo estimado | Antes no se planificaba. Ahora queda al 99 % con `ceil(estimación / 100)` min (1 min hasta 100; 15 con 1440; el intervalo de 1 a 15 min solo vale para estimaciones de hasta 1440). Si es menos que la sesión mínima aparece sin ubicar y, con fecha límite, en riesgo alto (puede generar un aviso). El aviso de riesgo se repite tras cada periodo de enfriamiento hasta completar la tarea. Se resuelve completándola. |
 | Reabrir una completada o reactivar una cancelada | El tiempo registrado antes ya no descuenta. |
 | Añadir o cambiar la estimación, o bajar el avance | El trabajo restante sale solo del avance. |
 
@@ -352,6 +354,88 @@ historial de envíos y eventos) y publicando juntos API, worker y panel: un pane
 exige la cola `outbox` en la salud del sistema. La reversión manual repone un envío por
 teléfono solo para lo que seguía pendiente y un evento ya procesado por cada aviso
 `plan_applied`.
+
+### Textos legales (0080)
+
+`0080` retira `documentos_privacidad` y `consentimientos`. Quedan 22 tablas. Los textos
+(términos, privacidad e IA, versión 1) van fijos en
+`packages/contracts/src/legal-documents.ts` y la cuenta guarda la última decisión sobre cada
+uno, con versión y fecha. El historial de decisiones y los demás textos quedan solo en el
+respaldo.
+
+- Una aceptación vigente (la última decisión de la cuenta sobre ese tipo) solo se conserva si
+  el texto aceptado es exactamente el incluido, en español: se compara la huella SHA-256 del
+  contenido, no el id ni la versión. Si alguna es de otro texto, aunque cambie un salto de
+  línea, la migración falla con `0080 refused`, nombra cada documento y cuántas cuentas lo
+  tienen aceptado, y no cambia nada (como todo lo pendiente va en una transacción, tampoco
+  queda aplicada ninguna otra migración).
+- Una revocación de IA sobre el texto incluido sigue revocada. Una revocación sobre otro
+  texto no se traslada: la cuenta queda sin decisión de IA, que también impide usarla.
+- Sin documentos o sin decisiones, migra sin más.
+
+Antes de migrar, con la API y el worker detenidos, ejecutar como `postgres`. Sin filas, la
+migración no se negará:
+
+```sql
+with incluidos (tipo, huella) as (
+  values
+    ('ai', 'f215f44aeffc491f4b1a85aeaefa90bf4a646a5069e4b5476619a92f1176eb7d'),
+    ('privacy', '8d1b5e083240fccdc58a75d77dc60d1a0e74f24028ab47fc3584075b874ef7e8'),
+    ('terms', 'c576a9fa83f02fe9c76403cbdc6de30d4f566e427520bb669de293639c8857e9')
+), ultimas as (
+  select distinct on (c.usuario_id, d.tipo) c.usuario_id, c.decision, d.id, d.tipo,
+    d.version, d.idioma, d.contenido
+  from dominio.consentimientos c
+  join dominio.documentos_privacidad d on d.id = c.documento_id
+  order by c.usuario_id, d.tipo, c.orden desc
+)
+select u.tipo, u.version, u.idioma, u.id as documento_id, count(*) as cuentas
+from ultimas u
+left join incluidos i on i.tipo = u.tipo and u.idioma = 'es'
+  and i.huella = encode(sha256(convert_to(u.contenido, 'UTF8')), 'hex')
+where u.decision = 'accepted' and i.tipo is null
+group by u.tipo, u.version, u.idioma, u.id
+order by u.tipo, u.idioma, u.version;
+```
+
+La migración solo mira lo aceptado. Para saber además si lo publicado es lo que mostrará la
+app, comparar con esas huellas la de la última versión publicada de cada tipo; una distinta
+que nadie haya aceptado no detiene la migración, pero dejaría de mostrarse:
+
+```sql
+select distinct on (tipo, idioma) tipo, idioma, version, id,
+  encode(sha256(convert_to(contenido, 'UTF8')), 'hex') as huella
+from dominio.documentos_privacidad
+where publicado_en is not null
+order by tipo, idioma, version desc;
+```
+
+En producción, una negativa significa que lo aceptado no es lo que trae el código: no borrar
+nada y revisar los textos. Solo en una base de desarrollo con documentos de prueba, ejecutar
+como `postgres` lo siguiente por cada fila de la comprobación. Borra las decisiones de ese
+tipo de las cuentas afectadas, que tendrán que aceptar otra vez; después repetir la
+comprobación y volver a migrar:
+
+```sql
+delete from dominio.consentimientos c
+using dominio.documentos_privacidad d
+where d.id = c.documento_id and d.tipo = '<tipo>'
+  and c.usuario_id in (
+    select usuario_id from dominio.consentimientos where documento_id = '<documento_id>');
+```
+
+Se aplica con la API y el worker detenidos, con respaldo previo (es la única copia del
+historial) y publicando juntos API, panel y APK: una APK anterior pide los textos a la API y
+sigue funcionando mientras no cambien; el panel anterior intenta usar rutas que ya no existen.
+La reversión manual recupera las dos tablas, publica los textos del código y reconstruye la
+última decisión de cada cuenta. El SQL no repite los textos: se cargan antes, en la misma
+sesión, con el código de la versión que aplicó `0080`:
+
+```bash
+{ bun packages/db/scripts/legal-documents-sql.ts
+  cat packages/db/rollback/0080_textos_legales_en_codigo.sql
+} | psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d notesia_dev
+```
 
 `db:test:migration-data:local` crea una base temporal hasta `0066`, la llena con las
 filas sintéticas de `packages/db/scripts/migration-data-seed.sql`, aplica lo pendiente
@@ -538,11 +622,10 @@ genera tráfico. Una transición a estado saludable envía una instantánea
 deduplicación del receptor forma parte del contrato operativo.
 
 El móvil ofrece los flujos funcionales del MVP: cuenta, perfil, privacidad,
-periodos, materias, actividades y estados, subtareas, eventos, agenda
-diaria/semanal/mensual, disponibilidad, planes, riesgo, estadísticas,
+actividades y estados, subtareas, horas ocupadas, agenda
+diaria/semanal/mensual, disponibilidad, planes, riesgo, avance semanal,
 notificaciones, preferencias, cuenta, sincronización offline e IA. La barra
-principal enlaza Inicio, Agenda, Actividades, Materias y Perfil; Herramientas da
-acceso al resto. La cookie se guarda en Android Keystore/iOS Keychain y SQLite
+inferior da acceso a las pantallas principales. La cookie se guarda en Android Keystore/iOS Keychain y SQLite
 usa una clave aleatoria guardada en el almacén seguro. Al cerrar sesión, cambiar
 de cuenta o detectar una sesión vencida se limpian la caché y los datos privados.
 El flujo se renderizó y recorrió en un Android físico con Metro 8082.
@@ -556,9 +639,9 @@ puede usar el servicio de voz configurado por el sistema si falta el paquete del
 idioma. iOS usa `SFSpeechRecognizer`. NotesIA no guarda audio: conserva el texto
 que la persona revisa antes de enviarlo a la función de IA.
 
-NotesIA no integra un proveedor de notificaciones push del sistema operativo. Los
-avisos se guardan en PostgreSQL y aparecen dentro de la pantalla Notificaciones al
-consultar la API. Dokploy alojará API, worker, panel y PostgreSQL cuando se prepare
+Los avisos se guardan en PostgreSQL y aparecen dentro de la pantalla Notificaciones al
+consultar la API; en Android se envían además como push (Firebase) cuando el worker
+tiene sus credenciales. Dokploy alojará API, worker, panel y PostgreSQL cuando se prepare
 el entorno remoto; durante la validación actual todos los procesos son locales.
 
 La variante Android `release` nunca usa el keystore de depuración. Para firmarla,
@@ -601,8 +684,6 @@ plist y referencias del proyecto, pero no se declara un build iOS aprobado.
   descontar eventos fijos. `through` es exclusivo y el rango máximo es 31 días.
 - `GET /v1/calendar-events?from=...&through=...` y
   `GET /v1/activities?dueFrom=...&dueThrough=...` consultan la agenda por rango con cursor.
-- `GET/POST/PATCH /v1/academic-periods` y acciones `archive`/`restore` gestionan
-  periodos opcionales. Las materias aceptan `periodId` de la misma cuenta.
 - `POST /v1/plans/preview` requiere UUID de la propuesta y horizonte. Usa las
   preferencias guardadas si no se envían `minSessionMinutes`, `maxSessionMinutes`
   y `maxDailyMinutes`. `PATCH /v1/plans/:id/blocks/:blockId`
@@ -711,7 +792,7 @@ Opcionales: `SMTP_PORT` (587 por defecto), `SMTP_SECURE` (`true` para 465),
 `SMTP_USER` y `SMTP_PASSWORD` juntos, y `SMTP_TLS_SERVERNAME` si se conecta por IP.
 El worker exige TLS o STARTTLS y recibe el mismo `BETTER_AUTH_SECRET` que la API.
 Sin esa configuración, la recuperación permanece deshabilitada. No registrar el
-enlace ni el token; el outbox lo guarda cifrado y borra su contenido tras entregar
+enlace ni el token; `correos_autenticacion` lo guarda cifrado y borra su contenido tras entregar
 o agotar los reintentos. Si el worker cae después de entregar un correo, puede
 reenviarlo al recuperar el trabajo, pero el token mantiene un único uso.
 

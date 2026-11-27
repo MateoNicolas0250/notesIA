@@ -1,5 +1,8 @@
 import type { Pool } from "pg";
+import { legalDocuments } from "../../contracts/src/legal-documents";
 import { recordAdminAudit } from "./audit";
+
+const currentAiConsentVersion = legalDocuments.find((document) => document.type === "ai")?.version;
 
 export type AiProviderName = "openai" | "anthropic" | "deepseek";
 /** Casos que el panel configura y el gateway ejecuta. */
@@ -101,32 +104,13 @@ export function createAiRepository(pool: Pool) {
         unmeasuredRequests: safeTotal(row.unmeasuredRequests),
       }));
     },
-    /**
-     * Sin documento de IA publicado, el uso de IA queda cubierto por los términos
-     * y la privacidad que se aceptan al registrarse (la API ya exige esos).
-     */
+    /** La IA solo se usa con la versión vigente de su consentimiento aceptada y sin revocar. */
     async hasCurrentConsent(userId: string) {
-      const published = await pool.query(
-        `SELECT 1 FROM dominio.documentos_privacidad
-         WHERE tipo = 'ai' AND publicado_en IS NOT NULL LIMIT 1`,
-      );
-      if (published.rowCount === 0) return true;
       const result = await pool.query(
-        `SELECT 1 FROM dominio.consentimientos c
-         JOIN dominio.documentos_privacidad d ON d.id = c.documento_id
-         WHERE c.usuario_id = $1 AND d.tipo = 'ai' AND c.decision = 'accepted'
-           AND c.id = (
-             SELECT latest.id FROM dominio.consentimientos latest
-             JOIN dominio.documentos_privacidad ld ON ld.id = latest.documento_id
-             WHERE latest.usuario_id = $1 AND ld.tipo = 'ai'
-             ORDER BY latest.orden DESC LIMIT 1
-           )
-           AND NOT EXISTS (
-             SELECT 1 FROM dominio.documentos_privacidad newer
-             WHERE newer.tipo = 'ai' AND newer.idioma = d.idioma
-               AND newer.publicado_en IS NOT NULL AND newer.version > d.version
-           ) LIMIT 1`,
-        [userId],
+        `SELECT 1 FROM autenticacion.usuarios
+         WHERE id = $1 AND consentimiento_ia_decision = 'accepted'
+           AND consentimiento_ia_version = $2`,
+        [userId, currentAiConsentVersion],
       );
       return result.rowCount === 1;
     },

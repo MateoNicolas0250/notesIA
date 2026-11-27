@@ -39,9 +39,6 @@ const adminRoutes: Route[] = [
   route("GET", "/v1/admin/roles"),
   route("PUT", `/v1/admin/roles/${id}`),
   route("DELETE", `/v1/admin/roles/${id}`),
-  route("GET", "/v1/admin/privacy-documents"),
-  route("POST", "/v1/admin/privacy-documents"),
-  route("POST", `/v1/admin/privacy-documents/${id}/publish`),
   route("GET", "/v1/admin/audit"),
 ];
 
@@ -211,7 +208,7 @@ beforeAll(async () => {
   }
   if (!ready) throw new Error("API did not become ready for security tests");
   const register = async (accountEmail: string) => {
-    // El registro exige aceptar la versión vigente de términos y privacidad.
+    // El registro exige aceptar la versión vigente de términos, privacidad e IA.
     const documents = (await (
       await fetch(`${baseUrl}/v1/privacy/documents?language=es`)
     ).json()) as Array<{ id: string; type: string }>;
@@ -222,7 +219,7 @@ beforeAll(async () => {
         name: "Seguridad",
         email: accountEmail,
         password: "SecurityIntegration2026!",
-        acceptedDocuments: documents.filter(({ type }) => type !== "ai").map(({ id }) => id),
+        acceptedDocuments: documents.map(({ id }) => id),
       }),
       signal: AbortSignal.timeout(5000),
     });
@@ -285,7 +282,7 @@ afterAll(async () => {
 });
 
 test("every private route rejects a request without a session", async () => {
-  expect(privateRoutes.length).toBeGreaterThan(77);
+  expect(privateRoutes.length).toBeGreaterThan(74);
   for (const item of privateRoutes) {
     const result = await request(item);
     expect([item.method, item.path, result.status, result.body.code]).toEqual([

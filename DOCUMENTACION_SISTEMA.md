@@ -63,7 +63,7 @@ Una lista de tareas informa qué hay que hacer, pero no responde si el tiempo di
 - notificaciones internas y push mediante Firebase Cloud Messaging;
 - exportación y solicitud de eliminación de cuenta;
 - reportes de problemas o sugerencias;
-- administración de usuarios, roles, documentos, IA, avisos, reportes, auditoría y salud.
+- administración de usuarios, roles, IA, avisos, reportes, auditoría y salud, y consulta de los textos legales.
 
 ### 4.2 Fuera del alcance actual
 
@@ -82,8 +82,8 @@ Una lista de tareas informa qué hay que hacer, pero no responde si el tiempo di
 | Actor | Responsabilidades y acceso |
 |---|---|
 | Estudiante | Gestiona su perfil, horario, tareas, planes, IA, avisos, reportes y privacidad. Solo accede a recursos asociados a su `user_id`. |
-| Soporte | Accede al panel con MFA. Consulta usuarios y gestiona reportes. No administra proveedores, roles ni documentos. |
-| Administrador | Accede al panel con MFA y sesión reciente. Gestiona cuentas, roles, IA, avisos, documentos, auditoría y salud. |
+| Soporte | Accede al panel con MFA. Consulta usuarios y gestiona reportes. No administra proveedores ni roles. |
+| Administrador | Accede al panel con MFA y sesión reciente. Gestiona cuentas, roles, IA, avisos, auditoría y salud, y consulta los textos legales. |
 | Worker | Procesa correo, push, avisos programados, planificación, riesgo, eliminación y limpieza. |
 | Proveedor de IA | OpenAI, Anthropic o DeepSeek, siempre detrás de `AiGateway`. |
 | SMTP | Entrega verificación y recuperación cuando está configurado. |
@@ -118,7 +118,7 @@ flowchart LR
 | RF-AUTH-04 | Recuperar contraseña mediante token de un solo uso y revocar sesiones previas. |
 | RF-PROF-01 | Consultar y editar nombre, avatar, idioma y zona horaria con versión. |
 | RF-PREF-01 | Configurar duración mínima y máxima de sesión, límite diario y horas silenciosas. |
-| RF-PRIV-01 | Mostrar documentos legales vigentes y registrar decisiones inmutables por versión. |
+| RF-PRIV-01 | Mostrar los textos legales vigentes, incluidos en la app, y guardar la última decisión sobre cada uno con versión y fecha. |
 | RF-PRIV-02 | Revocar el consentimiento de IA sin perder funciones manuales. |
 | RF-PRIV-03 | Exportar datos con reautenticación. |
 | RF-PRIV-04 | Solicitar y cancelar la eliminación durante el periodo de gracia configurado. |
@@ -161,7 +161,7 @@ flowchart LR
 | RF-ADM-01 | Permitir a soporte atender reportes y consultar usuarios. |
 | RF-ADM-02 | Permitir al administrador suspender cuentas y administrar roles con auditoría. |
 | RF-ADM-03 | Gestionar proveedores, modelos y rutas de IA sin devolver claves guardadas. |
-| RF-ADM-04 | Publicar documentos y enviar anuncios individuales o globales. |
+| RF-ADM-04 | Consultar los textos legales en solo lectura y enviar anuncios individuales o globales. |
 | RF-ADM-05 | Consultar colas, worker, IA, costo, auditoría y alertas operativas. |
 
 ## 7. Requisitos no funcionales
@@ -306,7 +306,6 @@ notesIA/
 ```mermaid
 erDiagram
     USUARIO ||--|| PREFERENCIAS_USUARIO : configura
-    USUARIO ||--o{ ROL_USUARIO : posee
     USUARIO ||--o{ ACTIVIDAD : gestiona
     ACTIVIDAD ||--o{ SUBTAREA : contiene
     USUARIO ||--o{ EVENTO_CALENDARIO : bloquea
@@ -315,10 +314,12 @@ erDiagram
     PLAN ||--o{ BLOQUE_PLAN : contiene
     ACTIVIDAD ||--o{ BLOQUE_PLAN : distribuye
     USUARIO ||--o{ NOTIFICACION : recibe
-    USUARIO ||--o{ CONSENTIMIENTO : decide
     USUARIO ||--o{ REPORTE : crea
     USUARIO ||--o{ SESION_ASISTENTE : conversa
 ```
+
+El rol del panel y la última decisión sobre cada texto legal son columnas de la cuenta (`USUARIO`);
+los textos van fijos en el código, no en la base.
 
 ### 10.2 Estados de una actividad
 
@@ -349,7 +350,7 @@ stateDiagram-v2
 - Un bloque debe caber en disponibilidad, no solaparse, respetar el plazo y no exceder el trabajo restante.
 - Solo existe un plan activo por usuario.
 - El mismo conjunto de entradas y versión del algoritmo produce el mismo resultado.
-- Consentimientos y auditoría son registros históricos; no se sobrescriben como estado mutable.
+- La auditoría es un registro de solo adición. De los textos legales se guarda la última decisión, con versión y fecha, que solo escribe la API.
 
 ## 11. Motor de planificación y riesgo
 
@@ -456,7 +457,7 @@ Esta conducta está implementada en `apps/worker/src/auto-planner.ts`, pero cont
 | CU-15 | Soporte | Atender reporte | Estado, asignación, respuesta e historial. |
 | CU-16 | Administrador | Suspender/reactivar cuenta | Cambio versionado, sesiones anteriores invalidadas y auditoría. |
 | CU-17 | Administrador | Configurar IA | Proveedor y ruta por caso sin exponer claves. |
-| CU-18 | Administrador | Publicar documento | Nueva versión legal disponible para consentimiento. |
+| CU-18 | Administrador | Consultar textos legales | Texto vigente de cada documento, en solo lectura. |
 | CU-19 | Administrador | Enviar aviso | Notificación individual o global auditada. |
 | CU-20 | Administrador | Vigilar operación | Estado de DB, worker, colas, IA, costo y alertas. |
 
@@ -560,7 +561,7 @@ Ejemplo:
 | Privacidad | documentos, consentimientos y revocación de IA |
 | Cuenta | exportación y solicitud/cancelación de eliminación |
 | Reportes | lista y creación del estudiante |
-| Admin | me, usuarios, roles, reportes, anuncios, IA, privacidad, auditoría y salud |
+| Admin | me, usuarios, roles, reportes, anuncios, IA, auditoría y salud |
 
 El inventario normativo completo y sus esquemas se encuentran en [`contracts/openapi.yaml`](contracts/openapi.yaml).
 
@@ -581,22 +582,22 @@ Las rutas de auth, admin, IA, consentimiento, exportación y eliminación tienen
 - constraints y claves foráneas para invariantes locales;
 - tombstones para sincronización de entidades seleccionadas;
 - secretos cifrados o referenciados, nunca en texto plano;
-- auditoría y consentimiento append-only;
+- auditoría append-only;
 - migraciones compartidas inmutables y rollbacks explícitos.
 
 ### 14.2 Grupos de tablas vigentes
 
 | Grupo | Tablas representativas |
 |---|---|
-| Auth | `usuarios` (incluye el perfil, la revisión y el estado del planificador, el rol del panel y la solicitud de eliminación), `cuentas`, `almacen_seguro`, `segundos_factores`, `correos_autenticacion` (correos cifrados de verificación y recuperación) |
+| Auth | `usuarios` (incluye el perfil, la revisión y el estado del planificador, el rol del panel, la solicitud de eliminación y la última decisión sobre cada texto legal), `cuentas`, `almacen_seguro`, `segundos_factores`, `correos_autenticacion` (correos cifrados de verificación y recuperación) |
 | Preferencias | `preferencias_usuario` (incluye las de avisos) |
 | Trabajo | `actividades`, `subtareas` |
 | Horario | `eventos_calendario`, `reglas_disponibilidad` |
 | Planificación | `planes`, `bloques_plan` |
 | IA | `configuracion_ia`, `uso_ia`, `sesiones_asistente` |
 | Avisos | `notificaciones` (incluye el estado del envío push), `dispositivos_push`, `anuncios` |
-| Privacidad/soporte | `documentos_privacidad`, `consentimientos`, `reportes` (con su historial de solo adición) |
-| Operación | `claves_idempotencia`, `auditoria`, `configuracion_sistema` |
+| Soporte | `reportes` (con su historial de solo adición) |
+| Operación | `claves_idempotencia`, `auditoria`; técnica: `public.migraciones` |
 
 ### 14.3 Restricciones destacadas
 
@@ -611,7 +612,7 @@ Las rutas de auth, admin, IA, consentimiento, exportación y eliminación tienen
 - actividad, evento, regla y perfil con versión positiva;
 - credenciales, push y tokens cifrados antes de persistir.
 
-Las 77 migraciones de `packages/db/migrations` son la fuente de verdad evolutiva. `database/schema.sql` es un DDL histórico incompleto y no representa por sí solo el estado actual.
+Son 22 tablas en total. Las 80 migraciones de `packages/db/migrations` son la fuente de verdad evolutiva. `database/schema.sql` es una instantánea de referencia del esquema vigente, generada desde una base migrada; no sirve para instalar el sistema.
 
 ## 15. Offline y sincronización móvil
 
@@ -689,7 +690,7 @@ Las claves se cifran con `AI_ENCRYPTION_KEY`, son write-only y nunca regresan al
 | Token push | sensible | cifrado antes de PostgreSQL |
 | Correo/perfil | personal | autorización y exclusión de logs |
 | Actividades/agenda | personal | alcance por usuario y minimización para IA |
-| Consentimientos | legal | versión, fecha e historial inmutable |
+| Consentimientos | legal | versión y fecha de la última decisión; solo las escribe la API |
 | Auditoría | sensible | acceso administrativo y retención |
 
 ## 18. Notificaciones y procesos diferidos
@@ -835,8 +836,6 @@ Un cambio está terminado cuando satisface aceptación, validación, autorizaci�
 | Prioridad | Hallazgo | Impacto | Acción recomendada |
 |---|---|---|---|
 | Crítica | El worker aplica planes automáticamente sin confirmación (`auto-planner.ts`), mientras las reglas obligatorias prohíben aplicar recomendaciones o replanificaciones de forma automática. | Pérdida de control del usuario y contradicción de dominio. | Cambiar el worker para producir una propuesta revisable o aprobar formalmente una nueva decisión y actualizar reglas, UX y criterios. |
-| Alta | `docs/PRODUCT_REQUIREMENTS.md` y partes de `docs/LOCAL_DEVELOPMENT.md` aún describen materias y periodos eliminados en `0052`. | Requisitos y pruebas pueden apuntar a funciones inexistentes. | Actualizar esos documentos y retirar RF obsoletos. |
-| Alta | `database/schema.sql` no contiene entidades añadidas por migraciones recientes. | Un entorno creado solo desde ese DDL queda incompleto. | Generar un snapshot vigente o declarar las migraciones como único bootstrap. |
 | Media | Algunos documentos describen solo notificaciones internas, mientras el código actual incluye dispositivos y entrega FCM. | Confusión de despliegue y pruebas. | Unificar la documentación operativa de push. |
 | Media | La política de retención depende de configuración aprobada y parte de la eliminación queda deshabilitada si falta. | Cumplimiento incompleto en un entorno mal configurado. | Aprobar plazos, documentarlos y verificar la configuración antes de producción. |
 | Media | La importación desde imagen/PDF y calendarios externos permanece en roadmap. | Captura manual más costosa. | Mantener fuera del MVP hasta validar el flujo central. |
@@ -844,7 +843,7 @@ Un cambio está terminado cuando satisface aceptación, validación, autorizaci�
 ## 24. Roadmap coherente con el repositorio
 
 1. Resolver la contradicción de aplicación automática de planes.
-2. Consolidar requisitos y DDL con el estado real de migraciones.
+2. Mantener requisitos y la instantánea del esquema al día con las migraciones.
 3. Completar validación de producción: SMTP, FCM, retención, backup/restauración y alertas.
 4. Ejecutar auditoría de accesibilidad de los flujos críticos móviles.
 5. Medir objetivos p95 con carga representativa.

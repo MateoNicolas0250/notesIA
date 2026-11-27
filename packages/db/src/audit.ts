@@ -1,17 +1,14 @@
 import type { Pool, PoolClient } from "pg";
 import type { AiProviderName } from "./ai-repository";
-import type { PrivacyType } from "./privacy-repository";
 
 /**
  * Datos del afectado que viven en otra tabla. Se guardan al escribir en
  * `dominio.auditoria.detalle`, con la misma forma que copió la migración 0068.
  */
-type DocumentDetail = { kind: "document"; type: PrivacyType; version: number };
 type ProviderDetail = { kind: "provider"; provider: AiProviderName };
 
 /** Cada acción del panel con el detalle que le corresponde. */
 export type AdminAuditEvent = { targetId: string } & (
-  | { action: "privacy_document.created" | "privacy_document.published"; detail: DocumentDetail }
   | {
       action: "ai_provider.updated" | "ai_route.updated" | "ai_route.tested";
       detail: ProviderDetail;
@@ -28,11 +25,14 @@ export type AdminAuditEvent = { targetId: string } & (
     }
 );
 /**
- * Acciones que se pueden leer: las que se escriben y las de las sugerencias editables, que la
- * migración 0072 retiró. Sus filas guardan el texto en `detalle` (`kind: "suggestion"`).
+ * Acciones que se pueden leer: las que se escriben y las ya retiradas. Las de las sugerencias
+ * editables (0072) guardan su texto en `detalle` (`kind: "suggestion"`); las de los documentos
+ * legales (0080), su tipo y versión (`kind: "document"`).
  */
 export type AdminAuditAction =
   | AdminAuditEvent["action"]
+  | "privacy_document.created"
+  | "privacy_document.published"
   | "assistant_suggestion.created"
   | "assistant_suggestion.updated"
   | "assistant_suggestion.deleted";

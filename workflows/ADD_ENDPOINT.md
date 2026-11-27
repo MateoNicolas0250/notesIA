@@ -5,7 +5,7 @@
 - Actualizar OpenAPI.
 - Definir idempotencia/versionado.
 - Implementar use case y repositorio scoped.
-- Usar transacción/outbox si corresponde.
+- Usar una transacción si corresponde.
 - Mapear errores.
 - Probar éxito, validación, no-auth, cross-user, conflicto e idempotencia.
 - Verificar que no filtra campos internos.

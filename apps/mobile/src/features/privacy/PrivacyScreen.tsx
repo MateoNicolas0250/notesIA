@@ -1,74 +1,69 @@
+import type { LegalDocument } from "@notesia/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { ActivityIndicator, Icon, Portal, Text, useTheme } from "react-native-paper";
 import { getDeletionRequest } from "@/core/api/account";
-import { listConsents, listPrivacyDocuments } from "@/core/api/privacy";
+import { listConsents } from "@/core/api/privacy";
 import { layout } from "@/core/theme/layout";
 import { DeletionCard, ExportCard } from "@/features/account/AccountCards";
 import { userMessage } from "@/shared/errors";
 import { Button, Card, Dialog } from "@/shared/paper";
 import { ScreenLayout } from "@/shared/ScreenLayout";
-import { legalNames, type PrivacyDocument } from "./LegalConsent";
+import { legalNames, requiredDocuments } from "./LegalConsent";
 
 /** Documentos, exportación y eliminación de la cuenta: todo en un lugar. */
 export function PrivacyScreen() {
   const theme = useTheme();
-  const documents = useQuery({
-    queryKey: ["privacy-documents", "es"],
-    queryFn: () => listPrivacyDocuments("es"),
-    retry: false,
-  });
   const consents = useQuery({ queryKey: ["consents"], queryFn: listConsents, retry: false });
   const deletion = useQuery({
     queryKey: ["account-deletion"],
     queryFn: getDeletionRequest,
     retry: false,
   });
-  const [reading, setReading] = useState<PrivacyDocument | null>(null);
-  const failed = [documents, consents].find((query) => query.isError);
+  const [reading, setReading] = useState<LegalDocument | null>(null);
   const accepted = (documentId: string) =>
     consents.data?.some((item) => item.documentId === documentId && item.decision === "accepted");
-  const legal = documents.data ?? [];
+  const status = (documentId: string) => {
+    if (!consents.data) return "";
+    return accepted(documentId) ? " · aceptada" : " · pendiente";
+  };
+  // Los textos van en la app y se muestran siempre; solo el estado necesita conexión.
+  const legal = [...requiredDocuments].sort((a, b) => a.type.localeCompare(b.type));
 
   return (
     <ScreenLayout keyboardShouldPersistTaps="handled" header={{ title: "Privacidad y datos" }}>
-      {(documents.isPending || consents.isPending) && (
-        <ActivityIndicator accessibilityLabel="Cargando privacidad" />
-      )}
-      {failed && (
+      {consents.isPending && <ActivityIndicator accessibilityLabel="Cargando privacidad" />}
+      {consents.isError && (
         <View style={styles.group}>
-          <Text accessibilityRole="alert">{userMessage(failed.error)}</Text>
-          <Button onPress={() => void failed.refetch()}>Reintentar</Button>
+          <Text accessibilityRole="alert">{userMessage(consents.error)}</Text>
+          <Button onPress={() => void consents.refetch()}>Reintentar</Button>
         </View>
       )}
-      {legal.length > 0 && (
-        <Card mode="contained">
-          <Card.Content style={styles.group}>
-            <Text variant="titleMedium" style={styles.bold}>
-              Documentos
-            </Text>
-            {legal.map((document) => (
-              <Pressable
-                key={document.id}
-                accessibilityRole="button"
-                onPress={() => setReading(document)}
-                style={styles.row}
-              >
-                <Icon source="book-open-outline" size={22} color={theme.colors.primary} />
-                <View style={styles.flex}>
-                  <Text variant="bodyLarge">{legalNames[document.type]}</Text>
-                  <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                    Versión {document.version}
-                    {accepted(document.id) ? " · aceptada" : " · pendiente"}
-                  </Text>
-                </View>
-                <Icon source="chevron-right" size={22} color={theme.colors.onSurfaceVariant} />
-              </Pressable>
-            ))}
-          </Card.Content>
-        </Card>
-      )}
+      <Card mode="contained">
+        <Card.Content style={styles.group}>
+          <Text variant="titleMedium" style={styles.bold}>
+            Documentos
+          </Text>
+          {legal.map((document) => (
+            <Pressable
+              key={document.id}
+              accessibilityRole="button"
+              onPress={() => setReading(document)}
+              style={styles.row}
+            >
+              <Icon source="book-open-outline" size={22} color={theme.colors.primary} />
+              <View style={styles.flex}>
+                <Text variant="bodyLarge">{legalNames[document.type]}</Text>
+                <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                  {`Versión ${document.version}${status(document.id)}`}
+                </Text>
+              </View>
+              <Icon source="chevron-right" size={22} color={theme.colors.onSurfaceVariant} />
+            </Pressable>
+          ))}
+        </Card.Content>
+      </Card>
       <ExportCard />
       {!deletion.isPending && !deletion.isError && <DeletionCard status={deletion.data} />}
       <Portal>

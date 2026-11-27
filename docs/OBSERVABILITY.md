@@ -14,18 +14,18 @@ dominio a un proveedor de telemetría.
   devuelve el `traceparent` normalizado del span de la API.
 - `AsyncLocalStorage` mantiene el contexto entre promesas concurrentes. Cada
   consulta ejecutada dentro de una traza crea un span hijo `db.query`.
-- Las migraciones `0043_contexto_trazas.sql` y `0044_correos_verificacion.sql`
-  guardan solo `traza_id` y `span_origen_id` en outbox, correos de recuperación y
-  verificación y los envíos push históricos. Así el worker
+- Desde las migraciones `0043_contexto_trazas.sql` y `0044_correos_verificacion.sql`
+  se guardan solo `traza_id` y `span_origen_id`; hoy están en los avisos con envío push
+  (`notificaciones`) y en los correos (`correos_autenticacion`). Así el worker
   continúa el contexto después de que la transacción y el proceso originales
   terminaron. Una fila histórica sin esos valores inicia una traza nueva.
 - Las llamadas de IA y SMTP crean un span local de proveedor. El contexto
   interno no se envía a esos servicios externos.
 
-El recorrido persistido de un plan aplicado es:
+El recorrido persistido de un aviso con envío push es:
 
 ```text
-api.request -> db.query -> worker.outbox -> db.query
+api.request -> db.query -> worker.push-delivery -> db.query
 ```
 
 La recuperación y la verificación siguen el mismo patrón mediante
@@ -99,8 +99,7 @@ conteste.
 ## Verificación y rollback
 
 Las pruebas cubren formato W3C, contextos concurrentes, campos permitidos,
-la compatibilidad histórica de API→outbox→push y la continuidad
-API→correos de recuperación y verificación, además
+la continuidad API→correos de recuperación y verificación, además
 de la ausencia de SQL y valores
 privados en los eventos. Una integración con PostgreSQL comprueba la ventana, los
 conteos por proveedor, el costo conocido y la exclusión de modelos e

@@ -285,15 +285,6 @@ add(
 add("GET", "/v1/admin/roles", "adminRolePageSchema");
 add("PUT", "/v1/admin/roles/:userId", "adminRoleSaved", "adminRoleUpdateSchema");
 add("DELETE", "/v1/admin/roles/:userId", "adminRoleRemoved", "adminRoleRemoveSchema");
-add("GET", "/v1/admin/privacy-documents", "adminDocumentPageSchema");
-add(
-  "POST",
-  "/v1/admin/privacy-documents",
-  "adminDocumentSchema",
-  "adminDocumentCreateSchema",
-  [201],
-);
-add("POST", "/v1/admin/privacy-documents/:id/publish", "adminDocumentSchema", "adminPublishSchema");
 add("GET", "/v1/admin/audit", "adminAuditPageSchema");
 add(
   "POST",
@@ -438,14 +429,7 @@ const parameterName = (path: string, name: string) =>
         plans: "planId",
         notifications: "notificationId",
         "push-devices": "deviceId",
-        "privacy-documents": "documentId",
-      }[
-        path.includes("/push-devices/")
-          ? "push-devices"
-          : path.includes("/privacy-documents/")
-            ? "privacy-documents"
-            : (path.split("/")[2] ?? "")
-      ] ?? "id");
+      }[path.includes("/push-devices/") ? "push-devices" : (path.split("/")[2] ?? "")] ?? "id");
 const dateQuery = (name: string, required = false) => ({
   in: "query",
   name,
@@ -513,7 +497,6 @@ const queries: Record<string, object[]> = {
   "/admin/ai/usage": rangeQuery(),
   "/admin/users": [cursorQuery()],
   "/admin/roles": [cursorQuery()],
-  "/admin/privacy-documents": [cursorQuery()],
   "/admin/audit": [cursorQuery()],
 };
 

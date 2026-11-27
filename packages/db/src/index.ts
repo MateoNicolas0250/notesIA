@@ -10,7 +10,6 @@ export {
 export { type ActivityRepository, createActivityRepository } from "./activity-repository";
 export { type AdminRateLimiter, createAdminRateLimiter } from "./admin-rate-limiter";
 export {
-  type AdminDocument,
   type AdminRepository,
   createAdminRepository,
 } from "./admin-repository";

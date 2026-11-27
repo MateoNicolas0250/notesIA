@@ -1,16 +1,9 @@
 # Gateway de IA del backend
 
-El endpoint `POST /v1/ai/:useCase/suggestions` requiere sesión y aceptación de la
-versión vigente del documento de IA. Los casos son `extract_activity`,
-`estimate_duration`, `explain_risk`, `explain_replan` y `propose_subtasks`. Las
-entradas y salidas se validan con Zod; los prompts tienen versión en código.
-Para `explain_risk`, el cliente envía `planId` y `activityId`; para
-`explain_replan`, envía `planId`. El servidor carga métricas determinísticas
-filtradas por usuario, sin aceptar cifras del cliente. Rechaza una explicación de
-riesgo que cambie el nivel o incluya cifras y una explicación de replanificación
-con cifras no verificadas.
-Si cambian las fuentes de un plan, la explicación de riesgo devuelve `409` y exige
-una vista previa nueva antes de consultar IA.
+Los endpoints `POST /v1/ai/assistant/turns` y `POST /v1/ai/onboarding/turns` requieren
+sesión y aceptación de la versión vigente del consentimiento de IA, cuyo texto va fijo en el
+código. Los casos son `assistant_chat` y `onboarding_setup`. Las entradas y salidas se
+validan con Zod; los prompts tienen versión en código.
 Ninguna respuesta modifica actividades, subtareas ni planes. Una sugerencia indica
 `source: "ai"` y `requiresConfirmation: true`.
 En el chat, una pregunta sobre cómo organizar entregas puede responderse con
@@ -41,19 +34,14 @@ administrador, con respuesta `429` y `Retry-After` al superar el límite.
 - `PUT /v1/admin/ai/routes/:useCase`: proveedor, `modelId`, `timeoutMs`,
   `maxOutputTokens`, `dailyBudgetTokens`, `enabled`, `inputPriceUsdPerMillion` y
   `outputPriceUsdPerMillion` (cadenas decimales USD por millón de tokens), y confirmaciones de revisión
-  de capacidad, costo y privacidad. `alternate` es opcional: `null` elimina la
-  ruta alterna; un objeto configura otro proveedor con su modelo, timeout,
-  máximo de salida y precios. Omitirlo también elimina la ruta alterna. No se
-  aceptan alias `latest` ni el mismo proveedor en ambas posiciones.
-- `POST /v1/admin/ai/routes/:useCase/test`: prueba el principal y el alterno
-  configurado con datos sintéticos; audita cada proveedor probado.
+  de capacidad, costo y privacidad. No hay proveedor de respaldo. No se aceptan alias
+  `latest`.
+- `POST /v1/admin/ai/routes/:useCase/test`: prueba el proveedor del caso con datos
+  sintéticos y audita la prueba.
 - `GET /v1/admin/ai/usage?from=YYYY-MM-DD&through=YYYY-MM-DD`: suma solicitudes
   y tokens por caso, proveedor y estado en días UTC. Incluye `knownCostUsd`,
   `totalCostUsd` y `uncostedRequests`; el total es `null` si alguna solicitud
-  carece de precios o de uso reportado por el proveedor. `fallbacks` agrega por
-  caso y motivo las respuestas manuales, incluso sin llamada al proveedor.
-  `transitions` agrega por caso, proveedor origen/destino y motivo los intentos
-  que cambiaron de proveedor, sin identificar al estudiante.
+  carece de precios o de uso reportado por el proveedor.
   Cada grupo incluye duración media, p95 discreto y cantidad de solicitudes sin
   medición; los tiempos son del intento completo del gateway y son `null` cuando
   no hay muestras. Los estados separados permiten ver errores y timeouts sin
@@ -63,17 +51,18 @@ administrador, con respuesta `429` y `Retry-After` al superar el límite.
   entradas, salidas, modelo ni claves. Los tokens reservados son la cuota
   conservadora, no el consumo facturado.
 - `GET /v1/admin/audit`: acciones administrativas, sin claves ni contenido privado.
-- `GET /v1/admin/system-health`: conectividad de PostgreSQL y contadores de
-  colas de outbox, recuperación, verificación de correo y la cola histórica de
-  push, que permanece inactiva; además muestra el último latido del worker y si fue
-  visto durante los dos minutos previos. Cada cola incluye la fecha del mensaje
-  listo más antiguo. `alerts` señala un worker sin latido reciente, mensajes
+- `GET /v1/admin/system-health`: conectividad de PostgreSQL y contadores de las colas
+  de envío push (guardado en cada aviso), correos de recuperación y correos de
+  verificación. La salud del worker se le pregunta en el momento por
+  `WORKER_HEALTH_URL`: sin respuesta en 2 s, o sin un ciclo en los dos minutos previos,
+  se muestra caído. Cada cola incluye la fecha del mensaje
+  listo más antiguo. `alerts` señala un worker caído, mensajes
   muertos y backlog de al menos 100 mensajes listos o uno listo durante más de
   cinco minutos. En una ventana fija de 15 minutos también agrega intentos,
   éxitos, indisponibilidad y errores por proveedor, costo conocido y solicitudes
   sin costo. Señala cinco fallos de transporte sin éxitos, una tasa de error de
   al menos 50 % desde diez resultados y, si el operador configura el límite, costo
-  conocido anormal. No contiene usuarios, modelos ni payloads; un latido reciente
+  conocido anormal. No contiene usuarios, modelos ni payloads; un worker sano
   no prueba que todos los envíos hayan terminado. Estas señales se consultan desde
   admin y, al configurar el webhook operativo de la API, se envían como una
   instantánea firmada cuando cambian y periódicamente mientras siguen activas.
@@ -85,25 +74,15 @@ y por usuario para limitar el presupuesto diario y hasta diez solicitudes por
 usuario por minuto incluso si se llaman varios casos a la vez. Se registra
 estado, proveedor, modelo, versión de prompt, tokens y latencia. Si no hay ruta,
 se agota la cuota, falla el proveedor o la salida es inválida, la API devuelve
-`kind: "manual"` con una causa segura. Cuando existe un alterno habilitado, un
-fallo o una salida inválida del principal puede originar **un** segundo intento.
-Cada intento tiene reserva y costo propios dentro de la misma cuota diaria del
-caso; la reserva y la transición auditada se escriben en una sola transacción.
-Se comprueba de nuevo el consentimiento antes del alterno y antes de entregar
-una sugerencia. Si se revoca o falta presupuesto, no se llama al alterno. Si
-falta consentimiento responde
-`AI_CONSENT_REQUIRED` sin llamar al proveedor.
+`kind: "manual"` con una causa segura, que no se guarda. No hay segundo intento con otro
+proveedor. Se comprueba de nuevo el consentimiento antes de entregar una sugerencia. Si
+falta consentimiento responde `AI_CONSENT_REQUIRED` sin llamar al proveedor.
 El worker marca como `unknown` las reservas que sigan abiertas tras cinco minutos;
 procesa lotes de hasta 500 filas. El resultado del proveedor puede ser incierto
 tras una caída, por lo que la reserva sigue contando en el presupuesto diario y
 el costo permanece sin valorar. Una finalización tardía puede reemplazar
 `unknown` por el estado y el uso reportado. El rollback manual de `0041` se niega
 si hay resultados inciertos.
-Cada fallback manual agrega un evento sin usuario, prompt ni respuesta a
-`dominio.fallback_ia`. Si falla solo la escritura de esa métrica, la respuesta
-manual sigue disponible y el servidor emite una advertencia sin datos privados.
-Las transiciones entre proveedores quedan en `dominio.transiciones_ia`, enlazadas
-a las dos reservas. La API administrativa solo muestra recuentos agregados.
 
 El costo es una estimación contable calculada en PostgreSQL con los precios
 configurados por el administrador y los tokens reportados. Cada solicitud conserva
@@ -122,4 +101,3 @@ activar una conexión real. No se han configurado modelos ni claves reales.
 
 El rollback manual `packages/db/rollback/0023_ia_gateway.sql` se niega si existen
 conexiones o registros de uso. No hay rollback automático de datos privados.
-El rollback manual de `0042` se niega si hay rutas alternas o transiciones.

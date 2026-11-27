@@ -146,7 +146,7 @@ test("plan history cursor visits every plan with microsecond timestamps", async 
   expect(await plans.history(other, null)).toHaveLength(0);
 });
 
-test("admin cursors preserve microseconds for users, documents, audit and roles", async () => {
+test("admin cursors preserve microseconds for users, audit and roles", async () => {
   await seed.query(
     `UPDATE autenticacion.usuarios SET creado_en = '2026-09-23T12:00:00Z'
      WHERE id IN ($1, $2)`,
@@ -155,12 +155,6 @@ test("admin cursors preserve microseconds for users, documents, audit and roles"
   for (let index = 0; index < 21; index++) {
     const target = crypto.randomUUID();
     const actor = crypto.randomUUID();
-    await seed.query(
-      `insert into dominio.documentos_privacidad
-       (id, tipo, version, idioma, contenido, creado_en)
-       values ($1,'terms',$2,'es','Texto de prueba',$3::timestamptz)`,
-      [target, index + 1, preciseTime(index)],
-    );
     await seed.query(
       `insert into dominio.auditoria
        (id, categoria, actor_id, accion, objetivo_id, registrado_en)
@@ -195,14 +189,6 @@ test("admin cursors preserve microseconds for users, documents, audit and roles"
       id: users[19]?.id ?? "",
     }),
   ).toHaveLength(3);
-  const documents = await repository.listDocuments(null);
-  expect(documents[19]?.cursorCreatedAt).toBe(preciseTime(1));
-  expect(
-    await repository.listDocuments({
-      createdAt: documents[19]?.cursorCreatedAt ?? "",
-      id: documents[19]?.id ?? "",
-    }),
-  ).toHaveLength(1);
   const audits = await repository.listAudit(null);
   expect(audits[19]?.cursorRecordedAt).toBe(preciseTime(1));
   expect(

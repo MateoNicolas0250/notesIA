@@ -2,13 +2,7 @@ import type { OperationalHealth } from "@notesia/observability";
 import type { Pool, PoolClient } from "pg";
 import { type AdminAuditAction, recordAdminAudit } from "./audit";
 import { revokeUserSecureSessions } from "./auth-secure-storage";
-import type { PrivacyDocument, PrivacyLanguage, PrivacyType } from "./privacy-repository";
 
-export type AdminDocument = Omit<PrivacyDocument, "publishedAt"> & {
-  createdAt: Date;
-  cursorCreatedAt: string;
-  publishedAt: Date | null;
-};
 export type AdminAudit = {
   id: string;
   actorId: string;
@@ -24,19 +18,6 @@ export type AdminAudit = {
   announcement: string | null;
   cursorRecordedAt: string;
 };
-type Cursor = { createdAt: string; id: string };
-type CreateInput = {
-  id: string;
-  type: PrivacyType;
-  version: number;
-  language: PrivacyLanguage;
-  content: string;
-};
-
-const documentColumns = `id, tipo AS type, version, idioma AS language,
-  contenido AS content, publicado_en AS "publishedAt", creado_en AS "createdAt",
-  to_char(creado_en AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
-    AS "cursorCreatedAt"`;
 
 type QueueCounts = {
   pending: string;
@@ -329,15 +310,6 @@ export function createAdminRepository(
       );
       return result.rowCount === 1;
     },
-    async listDocuments(cursor: Cursor | null) {
-      const result = await pool.query<AdminDocument>(
-        `SELECT ${documentColumns} FROM dominio.documentos_privacidad
-         WHERE ($1::timestamptz IS NULL OR (creado_en, id) < ($1, $2::uuid))
-         ORDER BY creado_en DESC, id DESC LIMIT 21`,
-        [cursor?.createdAt ?? null, cursor?.id ?? null],
-      );
-      return result.rows;
-    },
     /** Solo las acciones del panel: las de eliminación de cuentas no tienen actor. */
     async listAudit(cursor: { recordedAt: string; id: string } | null) {
       // Documentos, proveedores y sugerencias salen de `detalle`: lo guardado al hacer la acción
@@ -362,94 +334,6 @@ export function createAdminRepository(
         [cursor?.recordedAt ?? null, cursor?.id ?? null],
       );
       return result.rows;
-    },
-    async createDocument(actorId: string, input: CreateInput) {
-      const client = await pool.connect();
-      try {
-        await client.query("BEGIN");
-        await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
-          `admin-document:${input.type}:${input.language}`,
-        ]);
-        const latest = await client.query<{ version: number | null }>(
-          `SELECT max(version)::integer AS version FROM dominio.documentos_privacidad
-           WHERE tipo = $1 AND idioma = $2`,
-          [input.type, input.language],
-        );
-        if (input.version <= (latest.rows[0]?.version ?? 0)) {
-          await client.query("ROLLBACK");
-          return { kind: "version_conflict" as const };
-        }
-        const inserted = await client.query<AdminDocument>(
-          `INSERT INTO dominio.documentos_privacidad
-            (id, tipo, version, idioma, contenido)
-           VALUES ($1,$2,$3,$4,$5) RETURNING ${documentColumns}`,
-          [input.id, input.type, input.version, input.language, input.content],
-        );
-        await recordAdminAudit(client, actorId, {
-          action: "privacy_document.created",
-          targetId: input.id,
-          detail: { kind: "document", type: input.type, version: input.version },
-        });
-        await client.query("COMMIT");
-        return { kind: "created" as const, row: inserted.rows[0] };
-      } catch (error) {
-        await client.query("ROLLBACK").catch(() => {});
-        if ((error as { code?: string }).code === "23505")
-          return { kind: "version_conflict" as const };
-        throw error;
-      } finally {
-        client.release();
-      }
-    },
-    async publishDocument(actorId: string, id: string) {
-      const client = await pool.connect();
-      try {
-        await client.query("BEGIN");
-        const found = await client.query<AdminDocument>(
-          `SELECT ${documentColumns} FROM dominio.documentos_privacidad
-           WHERE id = $1 FOR UPDATE`,
-          [id],
-        );
-        const document = found.rows[0];
-        if (!document) {
-          await client.query("ROLLBACK");
-          return { kind: "not_found" as const };
-        }
-        if (document.publishedAt) {
-          await client.query("COMMIT");
-          return { kind: "published" as const, row: document };
-        }
-        await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
-          `admin-document:${document.type}:${document.language}`,
-        ]);
-        const newer = await client.query(
-          `SELECT 1 FROM dominio.documentos_privacidad
-           WHERE tipo = $1 AND idioma = $2 AND publicado_en IS NOT NULL
-             AND version >= $3 LIMIT 1`,
-          [document.type, document.language, document.version],
-        );
-        if (newer.rowCount) {
-          await client.query("ROLLBACK");
-          return { kind: "version_conflict" as const };
-        }
-        const published = await client.query<AdminDocument>(
-          `UPDATE dominio.documentos_privacidad SET publicado_en = now()
-           WHERE id = $1 RETURNING ${documentColumns}`,
-          [id],
-        );
-        await recordAdminAudit(client, actorId, {
-          action: "privacy_document.published",
-          targetId: id,
-          detail: { kind: "document", type: document.type, version: document.version },
-        });
-        await client.query("COMMIT");
-        return { kind: "published" as const, row: published.rows[0] };
-      } catch (error) {
-        await client.query("ROLLBACK").catch(() => {});
-        throw error;
-      } finally {
-        client.release();
-      }
     },
     async listRoles(cursor: { assignedAt: string; id: string } | null) {
       const result = await pool.query<{

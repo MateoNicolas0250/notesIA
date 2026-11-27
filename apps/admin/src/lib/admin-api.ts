@@ -10,11 +10,7 @@ import {
   adminAnnouncementPageSchema,
   adminAnnouncementSchema,
   adminAuditPageSchema,
-  adminDocumentCreateSchema,
-  adminDocumentPageSchema,
-  adminDocumentSchema,
   adminMeSchema,
-  adminPublishSchema,
   adminReportDetailSchema,
   adminReportPageSchema,
   adminReportSchema,
@@ -50,7 +46,6 @@ export type AdminAudit = z.infer<typeof adminAuditPageSchema>["items"][number];
 export type AdminUserDetail = z.infer<typeof adminUserDetailSchema>;
 export type AdminUser = z.infer<typeof adminUserPageSchema>["items"][number];
 export type AdminRole = z.infer<typeof adminRolePageSchema>["items"][number];
-export type AdminDocument = z.infer<typeof adminDocumentSchema>;
 export type AdminAiProvider = z.infer<typeof adminAiProviderSchema>;
 export type AdminAiRoute = z.infer<typeof adminAiRouteSchema>;
 export type AdminAiRouteUpdate = z.infer<typeof adminAiRouteUpdateSchema>;
@@ -101,18 +96,6 @@ export const adminApi = {
     apiRequest(`/v1/admin/roles/${userId}`, roleRemoveResultSchema, {
       method: "DELETE",
       body: adminRoleRemoveSchema.parse(input),
-    }),
-  documents: (cursor?: string | null) =>
-    apiRequest(withCursor("/v1/admin/privacy-documents", cursor), adminDocumentPageSchema),
-  createDocument: (input: z.infer<typeof adminDocumentCreateSchema>) =>
-    apiRequest("/v1/admin/privacy-documents", adminDocumentSchema, {
-      method: "POST",
-      body: adminDocumentCreateSchema.parse(input),
-    }),
-  publishDocument: (id: string, input: z.infer<typeof adminPublishSchema>) =>
-    apiRequest(`/v1/admin/privacy-documents/${id}/publish`, adminDocumentSchema, {
-      method: "POST",
-      body: adminPublishSchema.parse(input),
     }),
   audit: (cursor?: string | null) =>
     apiRequest(withCursor("/v1/admin/audit", cursor), adminAuditPageSchema),

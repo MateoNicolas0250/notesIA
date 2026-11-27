@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createAiRepository } from "@notesia/db";
+import { createAiRepository, createPrivacyRepository } from "@notesia/db";
 import { Client, Pool } from "pg";
+import { seedAcceptedConsents } from "../../test-consent";
 import { createAiGateway } from "./gateway";
 import { createAiKeyCipher } from "./key-cipher";
 
@@ -27,7 +28,6 @@ const admin = new Client({
 let seed: Pool;
 let runtime: Pool;
 const userId = crypto.randomUUID();
-const documentId = crypto.randomUUID();
 const cipher = createAiKeyCipher(crypto.getRandomValues(Buffer.alloc(32)).toString("base64"));
 
 beforeAll(async () => {
@@ -49,17 +49,7 @@ beforeAll(async () => {
      VALUES ($1, 'Gateway Test', $2, false)`,
     [userId, `${userId}@example.test`],
   );
-  await seed.query(
-    `INSERT INTO dominio.documentos_privacidad
-     (id, tipo, idioma, version, contenido, publicado_en)
-     VALUES ($1, 'ai', 'es', 1, 'Documento sintético de prueba', now())`,
-    [documentId],
-  );
-  await seed.query(
-    `INSERT INTO dominio.consentimientos (id, usuario_id, documento_id, decision)
-     VALUES ($1,$2,$3,'accepted')`,
-    [crypto.randomUUID(), userId, documentId],
-  );
+  await seedAcceptedConsents(seed, userId);
   // Dos proveedores activos: solo se llama al que eligió el uso.
   await seed.query(
     `INSERT INTO dominio.configuracion_ia (clave, tipo, id, clave_cifrada, habilitado)
@@ -226,11 +216,8 @@ test("route updates keep an admin audit event with the provider", async () => {
 test("revoked consent discards the answer and blocks the next call", async () => {
   await clearUsage();
   const during = await ask(async () => {
-    await seed.query(
-      `INSERT INTO dominio.consentimientos (id, usuario_id, documento_id, decision)
-       VALUES ($1,$2,$3,'revoked')`,
-      [crypto.randomUUID(), userId, documentId],
-    );
+    // Como la aplicación, con su rol: la revocación llega mientras el proveedor responde.
+    await createPrivacyRepository(runtime).revokeAi(userId);
     return answer(reply);
   });
   expect(during).toEqual({ result: { kind: "consent_required" }, called: ["api.openai.com"] });

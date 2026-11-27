@@ -61,7 +61,7 @@ El estudiante puede tener toda la información registrada y aun así no saber si
 - configura proveedores y modelos de IA;
 - asigna modelos a casos de uso;
 - revisa auditoría, salud y uso técnico;
-- publica documentos de privacidad;
+- consulta los textos legales (solo lectura: van fijos en el código);
 - no ve secretos guardados ni datos privados sin una operación autorizada y auditada.
 
 ## 6. Alcance MVP
@@ -360,7 +360,6 @@ Base `/v1`.
 - `/admin/ai/routes`
 - `/admin/ai/usage`
 - `/admin/audit`
-- `/admin/privacy-documents`
 - `/admin/system-health`
 
 ## 13. Convenciones API
@@ -422,7 +421,7 @@ Cada mutación local contiene `clientMutationId`, `baseVersion`, payload y fecha
 
 ## 16. Privacidad
 
-- Consentimientos separados: términos, privacidad e IA.
+- Consentimientos separados: términos, privacidad e IA. Sus textos van fijos en el código (una sola copia, incluida en la app) y la cuenta guarda la última decisión sobre cada uno.
 - Revocar IA no elimina la cuenta.
 - Minimizar datos enviados.
 - No enviar email, nombre o ID institucional si no son necesarios.

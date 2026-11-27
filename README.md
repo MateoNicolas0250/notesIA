@@ -28,7 +28,7 @@ El núcleo no es un chatbot. El núcleo es un motor verificable que relaciona ac
 - **Estado remoto:** TanStack Query.
 - **Formularios:** React Hook Form + Zod.
 - **IA:** gateway de servidor con adaptadores para OpenAI, Anthropic y DeepSeek.
-- **Procesamiento diferido:** transactional outbox + worker. Redis puede utilizarse para colas/caché, nunca como fuente de verdad.
+- **Procesamiento diferido:** worker con colas guardadas en sus propias tablas de PostgreSQL. Redis puede utilizarse para colas/caché, nunca como fuente de verdad.
 
 ## Lectura recomendada
 

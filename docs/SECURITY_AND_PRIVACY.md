@@ -73,19 +73,9 @@ Consentimientos separados:
 
 Revocar IA conserva CRUD, agenda, motor, riesgo y notificaciones.
 
-Para una explicación de riesgo, enviar solo algo semejante a:
-
-```json
-{
-  "title": "Informe de base de datos",
-  "deadline": "2026-10-02T22:00:00Z",
-  "remainingMinutes": 300,
-  "availableMinutes": 180,
-  "slackMinutes": -120,
-  "riskLevel": "high",
-  "reasons": ["insufficient_capacity"]
-}
-```
+Los textos de los tres consentimientos van fijos en el código y la cuenta guarda la última
+decisión, con versión y fecha. A la IA se envía solo lo que necesita el asistente o la
+configuración inicial.
 
 No enviar nombre, correo, ID institucional o historial completo si no aportan.
 
@@ -95,7 +85,6 @@ Antes de producción definir plazos para:
 
 - cuenta;
 - auditoría;
-- recomendaciones;
 - usage IA;
 - notificaciones;
 - backups;

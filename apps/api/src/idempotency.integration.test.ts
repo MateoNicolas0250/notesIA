@@ -343,8 +343,8 @@ test("admin authorization is reevaluated when the same key is retried", async ()
   cookieD = await register(emailD);
   const key = crypto.randomUUID();
   const request = (requestKey: string, origin = "http://127.0.0.1:3000") =>
-    app.request("/v1/admin/privacy-documents", {
-      method: "POST",
+    app.request(`/v1/admin/users/${crypto.randomUUID()}/suspension`, {
+      method: "PUT",
       headers: {
         cookie: cookieD,
         origin,

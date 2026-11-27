@@ -17,25 +17,22 @@
 - registro/login/logout/recovery;
 - sesión móvil y admin;
 - perfil/preferencias;
-- documentos y consentimientos;
+- textos legales fijos en el código y consentimientos;
 - pruebas de acceso horizontal/vertical.
 
 **Salida:** usuario autenticado con zona horaria y elección sobre IA.
 
-## Etapa 2 — Materias, actividades y agenda
+## Etapa 2 — Actividades y agenda
 
-- periodos/materias;
 - actividades/subtareas;
 - horas ocupadas del horario;
-- agenda/calendario;
-- historial.
+- agenda/calendario.
 
 **Salida:** gestor manual útil sin planificación automática.
 
 ## Etapa 3 — Disponibilidad
 
 - reglas semanales;
-- excepciones;
 - validación de intervalos;
 - visualización de capacidad.
 
@@ -44,7 +41,6 @@
 ## Etapa 4 — Motor determinístico
 
 - intervalos;
-- recurrencia;
 - trabajo restante;
 - ranking;
 - chunking;
@@ -55,16 +51,13 @@
 
 **Salida:** plan viable sin IA.
 
-## Etapa 5 — Ejecución y estadísticas
+## Etapa 5 — Ejecución y avance
 
-- temporizador;
-- registro manual;
-- progreso;
-- estimado vs real;
-- estadísticas;
+- progreso y estado;
+- avance semanal;
 - recalcular riesgo.
 
-**Salida:** ciclo planificar → ejecutar → medir → ajustar.
+**Salida:** ciclo planificar → ejecutar → ajustar.
 
 ## Etapa 6 — Offline y notificaciones
 
@@ -73,18 +66,16 @@
 - idempotencia/versionado;
 - conflictos;
 - buzón de notificaciones internas;
-- outbox servidor/worker;
+- envío push desde el worker, guardado en cada aviso;
 - horas silenciosas.
 
 ## Etapa 7 — IA acotada
 
 - gateway/adaptadores;
 - configuración por caso;
-- extracción;
-- estimación;
-- explicación;
-- desglose;
-- evaluación, costo y fallback.
+- asistente conversacional con confirmación;
+- configuración inicial conversada;
+- evaluación, costo y respuesta manual.
 
 **Regla:** no comenzar antes de que el motor determinístico sea correcto.
 
@@ -94,7 +85,7 @@
 - proveedores/modelos/rutas;
 - test de conexión;
 - usage y auditoría;
-- documentos de privacidad;
+- textos legales de solo lectura;
 - system health.
 
 ## Etapa 9 — Hardening y release

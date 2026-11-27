@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { legalDocuments } from "@notesia/contracts";
 import {
   assertApprovedLocalDatabase,
   createAiRepository,
@@ -47,10 +48,11 @@ beforeAll(async () => {
     database: testName,
   });
   const files = readdirSync(migrationsDir)
-    .filter((name) => /^\d{4}_.+\.sql$/.test(name) && name < "0039_")
+    .filter((name) => /^\d{4}_.+\.sql$/.test(name))
     .sort();
   for (const file of files) await seed.query(readFileSync(join(migrationsDir, file), "utf8"));
-  runtime = new Pool({ connectionString: testUrl.toString() });
+  // Con el rol de la aplicación, como la API.
+  runtime = new Pool({ connectionString: testUrl.toString(), options: "-c role=notesia_app" });
 });
 
 afterAll(async () => {
@@ -60,44 +62,42 @@ afterAll(async () => {
   await admin.end();
 });
 
-test("revocation wins a timestamp tie during migration and later acceptance remains possible", async () => {
+test("the last decision wins, repeating one keeps its date and AI can be accepted again", async () => {
   if (!seed || !runtime) throw new Error("Test database unavailable");
   const userId = crypto.randomUUID();
-  const documentId = crypto.randomUUID();
   await seed.query(
     `INSERT INTO autenticacion.usuarios (id, nombre, correo, correo_verificado)
      VALUES ($1, 'Prueba', $2, true)`,
     [userId, `${userId}@example.test`],
   );
-  await seed.query(
-    `INSERT INTO dominio.documentos_privacidad
-       (id, tipo, version, idioma, contenido, publicado_en)
-     VALUES ($1, 'ai', 1, 'es', 'Texto sintético de prueba', now())`,
-    [documentId],
-  );
-  await seed.query(
-    `INSERT INTO dominio.consentimientos
-       (id, usuario_id, documento_id, decision, registrado_en)
-     VALUES ('ffffffff-ffff-4fff-8fff-ffffffffffff', $1, $2, 'accepted', $3),
-            ('00000000-0000-4000-8000-000000000000', $1, $2, 'revoked', $3)`,
-    [userId, documentId, "2026-10-05T12:00:00Z"],
-  );
-  const oldOrder = await seed.query<{ decision: string }>(
-    `SELECT decision FROM dominio.consentimientos
-     WHERE usuario_id = $1 ORDER BY registrado_en DESC, id DESC LIMIT 1`,
-    [userId],
-  );
-  expect(oldOrder.rows[0]?.decision).toBe("accepted");
-
-  await seed.query(readFileSync(join(migrationsDir, "0039_orden_consentimientos.sql"), "utf8"));
+  const documentId = legalDocuments.find((document) => document.type === "ai")?.id as string;
   const privacy = createPrivacyRepository(runtime);
   const ai = createAiRepository(runtime);
-  expect((await privacy.currentConsents(userId))[0]?.decision).toBe("revoked");
+  expect(await privacy.revokeAi(userId)).toBeNull();
+  expect(await ai.hasCurrentConsent(userId)).toBe(false);
+
+  // Dos aceptaciones a la vez dejan una sola decisión, con la misma fecha para ambas.
+  const [first, second] = await Promise.all([
+    privacy.accept(userId, documentId),
+    privacy.accept(userId, documentId),
+  ]);
+  expect(second).toEqual(first);
+  expect(await ai.hasCurrentConsent(userId)).toBe(true);
+
+  const revoked = await privacy.revokeAi(userId);
+  expect(revoked?.decision).toBe("revoked");
+  expect(await privacy.revokeAi(userId)).toEqual(revoked);
+  expect(await privacy.currentConsents(userId)).toEqual([revoked as never]);
   expect(await ai.hasCurrentConsent(userId)).toBe(false);
 
   expect((await privacy.accept(userId, documentId))?.decision).toBe("accepted");
-  expect((await privacy.currentConsents(userId))[0]?.decision).toBe("accepted");
   expect(await ai.hasCurrentConsent(userId)).toBe(true);
-  expect((await privacy.revokeAi(userId))?.decision).toBe("revoked");
+
+  // Aceptar otra versión no vale para la vigente.
+  await seed.query(
+    "UPDATE autenticacion.usuarios SET consentimiento_ia_version = 2 WHERE id = $1",
+    [userId],
+  );
   expect(await ai.hasCurrentConsent(userId)).toBe(false);
+  expect(await privacy.currentConsents(userId)).toEqual([]);
 });

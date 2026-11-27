@@ -10,7 +10,6 @@ El MVP tolera conectividad intermitente; no es completamente offline-first.
 - crear/editar actividad;
 - eliminar lógicamente una actividad;
 - actualizar progreso;
-- registrar sesión manual;
 - consultar último plan.
 
 ## Requiere conexión
@@ -40,10 +39,9 @@ type PendingMutation = {
 - creación con UUID cliente: idempotente;
 - texto/fecha: conflicto explícito;
 - progreso: no “last write wins” silencioso si ambos cambiaron;
-- sesión cerrada: append-only e idempotente;
 - plan: no aplicar offline;
 - eliminación: `DELETE /v1/activities/:id` crea un tombstone con `version` y
-  `mutationId`; el mismo intento devuelve `204` sin duplicar historial.
+  `mutationId`; el mismo intento devuelve `204` sin aplicarlo otra vez.
 
 ## Reintentos
 

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 import { AppState, StyleSheet, useWindowDimensions, View } from "react-native";
 import { Portal, Text, useTheme } from "react-native-paper";
-import { acceptConsent, listConsents, listPrivacyDocuments } from "@/core/api/privacy";
+import { acceptConsent, listConsents } from "@/core/api/privacy";
 import { signOut } from "@/core/auth/auth-client";
 import { clearPrivateCache } from "@/core/auth/query-cache";
 import { HeroBackdrop, HeroStatusBar, heroColors } from "@/features/auth/AuthHero";
@@ -13,17 +13,12 @@ import { LegalConsentCheckbox, requiredDocuments } from "./LegalConsent";
 
 /**
  * RF-37: los términos y la política de privacidad se aceptan al registrarse.
- * Si después se publica una versión nueva, la app se bloquea con este diálogo
- * hasta aceptarla; la API responde CONSENT_REQUIRED mientras tanto.
+ * Si una versión nueva de la app trae otro texto, se bloquea con este diálogo
+ * hasta aceptarlo; la API responde CONSENT_REQUIRED mientras tanto.
  */
 export function ConsentGate({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const { height } = useWindowDimensions();
-  const documents = useQuery({
-    queryKey: ["privacy-documents", "es"],
-    queryFn: () => listPrivacyDocuments("es"),
-    retry: false,
-  });
   const consents = useQuery({ queryKey: ["consents"], queryFn: listConsents, retry: false });
   const accept = useMutation({
     mutationFn: async (ids: string[]) => {
@@ -36,25 +31,21 @@ export function ConsentGate({ children }: { children: ReactNode }) {
     consents.data?.filter((item) => item.decision === "accepted").map((item) => item.documentId) ??
       [],
   );
-  const pending = requiredDocuments(documents.data ?? []).filter(
-    (document) => !accepted.has(document.id),
-  );
+  const pending = requiredDocuments.filter((document) => !accepted.has(document.id));
 
-  // Al volver a la app se comprueba de nuevo por si se publicó una versión nueva.
-  const { refetch: refetchDocuments } = documents;
+  // Al volver a la app se comprueba de nuevo qué está aceptado.
   const { refetch: refetchConsents } = consents;
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
       if (state !== "active") return;
-      void refetchDocuments();
       void refetchConsents();
     });
     return () => subscription.remove();
-  }, [refetchDocuments, refetchConsents]);
+  }, [refetchConsents]);
 
   // La app abre sin esperar esta comprobación: la API ya bloquea por su cuenta
   // (CONSENT_REQUIRED) y, si falla o no hay conexión, se reintenta al volver.
-  if (!documents.isSuccess || !consents.isSuccess) return <>{children}</>;
+  if (!consents.isSuccess) return <>{children}</>;
   if (pending.length === 0) return <>{children}</>;
 
   // La app queda detrás, sin montar, hasta aceptar: la API también la bloquea.
@@ -79,7 +70,7 @@ function ConsentDialog({
   error,
   onAccept,
 }: {
-  documents: ReturnType<typeof requiredDocuments>;
+  documents: typeof requiredDocuments;
   accepting: boolean;
   error?: string;
   onAccept(): void;

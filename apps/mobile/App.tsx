@@ -56,14 +56,11 @@ import { adoptDeviceTimeZone } from "@/shared/time-zones";
 
 configureZodSpanish();
 
-// Se publicó una versión nueva de los términos mientras la app estaba abierta:
+// La API exige una aceptación que falta, quizá cambiada mientras la app estaba abierta:
 // al refrescar lo que falta aceptar, ConsentGate bloquea la app con su diálogo.
 const isConsentRequired = (error: unknown) =>
   error instanceof ApiError && error.code === "CONSENT_REQUIRED";
-const refreshConsent = () => {
-  void queryClient.invalidateQueries({ queryKey: ["privacy-documents"] });
-  void queryClient.invalidateQueries({ queryKey: ["consents"] });
-};
+const refreshConsent = () => void queryClient.invalidateQueries({ queryKey: ["consents"] });
 
 const queryClient: QueryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },

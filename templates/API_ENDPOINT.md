@@ -14,7 +14,7 @@
 
 ## Versionado
 
-## Transacción/outbox
+## Transacción
 
 ## Rate limit
 

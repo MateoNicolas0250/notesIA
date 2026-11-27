@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createAiContextRepository, createAiRepository } from "@notesia/db";
 import { Client, Pool } from "pg";
+import { seedAcceptedConsents } from "../../test-consent";
 import { runAssistantTurn } from "./assistant";
 import { createAiGateway } from "./gateway";
 import { createAiKeyCipher } from "./key-cipher";
@@ -60,18 +61,7 @@ beforeAll(async () => {
     "UPDATE autenticacion.usuarios SET zona_horaria = 'America/Guayaquil' WHERE id = $1",
     [userId],
   );
-  const documentId = crypto.randomUUID();
-  await seed.query(
-    `INSERT INTO dominio.documentos_privacidad (id, tipo, idioma, version, contenido, publicado_en)
-     VALUES ($1, 'ai', 'es', 1, 'Documento sintético de prueba', now())`,
-    [documentId],
-  );
-  for (const id of [userId, strangerId])
-    await seed.query(
-      `INSERT INTO dominio.consentimientos (id, usuario_id, documento_id, decision)
-       VALUES ($1, $2, $3, 'accepted')`,
-      [crypto.randomUUID(), id, documentId],
-    );
+  for (const id of [userId, strangerId]) await seedAcceptedConsents(seed, id);
   await seed.query(
     `INSERT INTO dominio.actividades (id, usuario_id, tipo, titulo, fecha_limite)
      VALUES ($1, $2, 'academic_task', 'Deber de Cálculo', '2026-10-05T04:59:00Z'),
@@ -290,11 +280,7 @@ async function freshStudent(withActivity = false) {
      VALUES ($1, 'Nuevo', $2, true)`,
     [id, `${id}@example.test`],
   );
-  await seed.query(
-    `INSERT INTO dominio.consentimientos (id, usuario_id, documento_id, decision)
-     SELECT $1, $2, id, 'accepted' FROM dominio.documentos_privacidad LIMIT 1`,
-    [crypto.randomUUID(), id],
-  );
+  await seedAcceptedConsents(seed, id);
   if (withActivity)
     await seed.query(
       `INSERT INTO dominio.actividades (id, usuario_id, tipo, titulo, fecha_limite)

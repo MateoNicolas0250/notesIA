@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { legalDocuments } from "@notesia/contracts";
 import type { AccountDeletionRepository } from "@notesia/db";
 import {
   createAccountDeletionRepository,
@@ -247,70 +248,131 @@ function totpFromUri(uri: string) {
   return ((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000).toString().padStart(6, "0");
 }
 
-test("published documents, versioned consent, revocation and user isolation", async () => {
-  const terms1 = crypto.randomUUID();
-  const terms2 = crypto.randomUUID();
-  const ai1 = crypto.randomUUID();
-  await seed.query(
-    `INSERT INTO dominio.documentos_privacidad (id, tipo, version, idioma, contenido)
-     VALUES ($1, 'terms', 1, 'es', 'Texto de prueba'),
-            ($2, 'terms', 2, 'es', 'Texto de prueba actualizado'),
-            ($3, 'ai', 1, 'es', 'Texto de prueba de IA')`,
-    [terms1, terms2, ai1],
+const document = (type: "terms" | "privacy" | "ai") =>
+  legalDocuments.find((item) => item.type === type) as (typeof legalDocuments)[number];
+
+test("fixed documents, versioned consent, revocation and user isolation", async () => {
+  const published = await app.request("/v1/privacy/documents?language=es");
+  expect(published.status).toBe(200);
+  // La forma de la respuesta no cambia: la fecha sale en UTC con milisegundos.
+  expect(await published.json()).toEqual(
+    legalDocuments.map((item) => ({
+      ...item,
+      publishedAt: new Date(item.publishedAt).toISOString(),
+    })),
   );
-  expect(await (await app.request("/v1/privacy/documents")).json()).toEqual([]);
-  expect((await app.request("/v1/me/consents")).status).toBe(401);
-  expect((await post("/v1/me/consents", "", { documentId: terms1 })).status).toBe(401);
-  await seed.query(
-    "UPDATE dominio.documentos_privacidad SET publicado_en = now() WHERE id IN ($1,$2)",
-    [terms1, ai1],
-  );
-  const documents = await app.request("/v1/privacy/documents?language=es");
-  expect(documents.status).toBe(200);
-  expect((await documents.json()) as unknown[]).toHaveLength(2);
-  expect((await app.request("/v1/privacy/documents?language=en")).status).toBe(200);
+  expect(await (await app.request("/v1/privacy/documents?language=en")).json()).toEqual([]);
   expect((await app.request("/v1/privacy/documents?language=xx")).status).toBe(422);
-  expect(
-    await seed
-      .query("UPDATE dominio.documentos_privacidad SET contenido = 'Cambiado' WHERE id = $1", [
-        terms1,
-      ])
-      .then(() => false)
-      .catch(() => true),
-  ).toBe(true);
+  const terms = document("terms").id;
+  const ai = document("ai").id;
+  expect((await app.request("/v1/me/consents")).status).toBe(401);
+  expect((await post("/v1/me/consents", "", { documentId: terms })).status).toBe(401);
 
   const cookieA = await register(`privacy-a-${crypto.randomUUID()}@example.test`);
   const cookieB = await register(`privacy-b-${crypto.randomUUID()}@example.test`);
-  expect((await post("/v1/me/consents", cookieA, { documentId: terms2 })).status).toBe(409);
-  const accepted = await post("/v1/me/consents", cookieA, { documentId: terms1 });
+  expect((await post("/v1/me/consents", cookieA, { documentId: crypto.randomUUID() })).status).toBe(
+    409,
+  );
+  // El cliente no puede elegir qué versión, fecha o decisión queda guardada.
+  for (const extra of [{ version: 2 }, { decision: "accepted" }, { recordedAt: "2026-01-01" }])
+    expect((await post("/v1/me/consents", cookieA, { documentId: terms, ...extra })).status).toBe(
+      422,
+    );
+  const accepted = await post("/v1/me/consents", cookieA, { documentId: terms });
   expect(accepted.status).toBe(200);
-  const acceptedBody = (await accepted.json()) as { id: string };
-  expect(acceptedBody).toMatchObject({ type: "terms", version: 1, decision: "accepted" });
-  const repeated = await post("/v1/me/consents", cookieA, { documentId: terms1 });
-  expect(await repeated.json()).toMatchObject({ id: acceptedBody.id });
+  const acceptedBody = (await accepted.json()) as { id: string; recordedAt: string };
+  expect(acceptedBody).toEqual({
+    id: terms,
+    documentId: terms,
+    type: "terms",
+    version: 1,
+    language: "es",
+    decision: "accepted",
+    recordedAt: expect.any(String),
+  } as never);
+  const repeated = await post("/v1/me/consents", cookieA, { documentId: terms });
+  expect(await repeated.json()).toEqual(acceptedBody as never);
   expect((await post("/v1/me/consents", cookieA, { documentId: "bad" })).status).toBe(422);
   expect((await post("/v1/me/consents/ai/revoke", cookieA)).status).toBe(204);
-  expect((await post("/v1/me/consents", cookieA, { documentId: ai1 })).status).toBe(200);
+  expect((await post("/v1/me/consents", cookieA, { documentId: ai })).status).toBe(200);
   const revoked = await post("/v1/me/consents/ai/revoke", cookieA);
   expect(revoked.status).toBe(200);
   expect(await revoked.json()).toMatchObject({ type: "ai", decision: "revoked" });
   expect(
-    (await (
-      await app.request("/v1/me/consents", { headers: { cookie: cookieA } })
-    ).json()) as unknown[],
-  ).toHaveLength(2);
+    (
+      (await (
+        await app.request("/v1/me/consents", { headers: { cookie: cookieA } })
+      ).json()) as Array<{ type: string; decision: string }>
+    ).map((item) => [item.type, item.decision]),
+  ).toEqual([
+    ["ai", "revoked"],
+    ["terms", "accepted"],
+  ]);
+  const again = await post("/v1/me/consents", cookieA, { documentId: ai });
+  expect(await again.json()).toMatchObject({ type: "ai", decision: "accepted" });
   expect(
     await (await app.request("/v1/me/consents", { headers: { cookie: cookieB } })).json(),
   ).toEqual([]);
-  await seed.query("UPDATE dominio.documentos_privacidad SET publicado_en = now() WHERE id = $1", [
-    terms2,
-  ]);
-  expect((await post("/v1/me/consents", cookieA, { documentId: terms1 })).status).toBe(409);
-  const latest = await post("/v1/me/consents", cookieA, { documentId: terms2 });
-  expect(await latest.json()).toMatchObject({ type: "terms", version: 2, decision: "accepted" });
 });
 
-test("only an administrator can publish documents and each action is audited", async () => {
+/** Las columnas de la cuenta que guardan lo aceptado. */
+const consentColumns = [
+  "terminos_version",
+  "terminos_aceptados_en",
+  "privacidad_version",
+  "privacidad_aceptada_en",
+  "consentimiento_ia_version",
+  "consentimiento_ia_decision",
+  "consentimiento_ia_en",
+];
+
+test("no authentication route can write the consent columns", async () => {
+  const email = `consent-forged-${crypto.randomUUID()}@example.test`;
+  const camel = (name: string) => name.replace(/_(\w)/g, (_, letter) => letter.toUpperCase());
+  const forged = Object.fromEntries(
+    consentColumns.flatMap((column) => {
+      const value = column.endsWith("version")
+        ? 1
+        : column.endsWith("decision")
+          ? "accepted"
+          : "2026-01-01T00:00:00Z";
+      return [
+        [column, value],
+        [camel(column), value],
+      ];
+    }),
+  );
+  const request = (path: string, cookie: string, body: object) =>
+    app.request(path, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json", origin: "http://127.0.0.1:3000" },
+      body: JSON.stringify(body),
+    });
+  const signedUp = await request("/v1/auth/sign-up/email", "", {
+    ...forged,
+    name: "Prueba",
+    email,
+    password: "PrivacyIntegration2026!",
+  });
+  expect(signedUp.status).toBe(200);
+  const cookie = signedUp.headers.get("set-cookie")?.split(";")[0] ?? "";
+  const stored = async () =>
+    (
+      await seed.query(
+        `SELECT ${consentColumns.join(", ")} FROM autenticacion.usuarios WHERE correo = $1`,
+        [email],
+      )
+    ).rows[0];
+  const empty = Object.fromEntries(consentColumns.map((column) => [column, null]));
+  expect(await stored()).toEqual(empty);
+  await request("/v1/auth/update-user", cookie, { ...forged, name: "Otro nombre" });
+  expect(await stored()).toEqual(empty);
+  const session = await app.request("/v1/auth/get-session", { headers: { cookie } });
+  const sessionText = await session.text();
+  for (const name of Object.keys(forged)) expect(sessionText).not.toContain(name);
+});
+
+test("only an administrator reaches the panel and old document actions keep their target", async () => {
   const adminEmail = `privacy-admin-${crypto.randomUUID()}@example.test`;
   const studentEmail = `privacy-student-${crypto.randomUUID()}@example.test`;
   let adminCookie = await register(adminEmail);
@@ -322,12 +384,11 @@ test("only an administrator can publish documents and each action is audited", a
   const actorId = actor.rows[0]?.id;
   expect(actorId).toBeTruthy();
   await grantRole(actorId as string, "admin");
-  expect((await app.request("/v1/admin/privacy-documents")).status).toBe(401);
+  expect((await app.request("/v1/admin/audit")).status).toBe(401);
   expect(
-    (await app.request("/v1/admin/privacy-documents", { headers: { cookie: studentCookie } }))
-      .status,
+    (await app.request("/v1/admin/audit", { headers: { cookie: studentCookie } })).status,
   ).toBe(403);
-  const beforeMfa = await app.request("/v1/admin/privacy-documents", {
+  const beforeMfa = await app.request("/v1/admin/audit", {
     headers: { cookie: adminCookie },
   });
   expect(beforeMfa.status).toBe(403);
@@ -370,13 +431,13 @@ test("only an administrator can publish documents and each action is audited", a
   expect(verified.status).toBe(200);
   const rotatedCookie = verified.headers.get("set-cookie")?.split(";")[0] ?? "";
   expect(rotatedCookie).toBeTruthy();
-  expect(
-    (await app.request("/v1/admin/privacy-documents", { headers: { cookie: adminCookie } })).status,
-  ).toBe(401);
+  expect((await app.request("/v1/admin/audit", { headers: { cookie: adminCookie } })).status).toBe(
+    401,
+  );
   adminCookie = rotatedCookie;
-  expect(
-    (await app.request("/v1/admin/privacy-documents", { headers: { cookie: adminCookie } })).status,
-  ).toBe(200);
+  expect((await app.request("/v1/admin/audit", { headers: { cookie: adminCookie } })).status).toBe(
+    200,
+  );
   const renewedCodes = await app.request("/v1/auth/two-factor/generate-backup-codes", {
     method: "POST",
     headers: {
@@ -427,9 +488,9 @@ test("only an administrator can publish documents and each action is audited", a
   expect(backupVerified.status).toBe(200);
   adminCookie = backupVerified.headers.get("set-cookie")?.split(";")[0] ?? "";
   expect(adminCookie).toBeTruthy();
-  expect(
-    (await app.request("/v1/admin/privacy-documents", { headers: { cookie: adminCookie } })).status,
-  ).toBe(200);
+  expect((await app.request("/v1/admin/audit", { headers: { cookie: adminCookie } })).status).toBe(
+    200,
+  );
   const healthPath = "/v1/admin/system-health";
   expect((await app.request(healthPath)).status).toBe(401);
   expect((await app.request(healthPath, { headers: { cookie: studentCookie } })).status).toBe(403);
@@ -469,51 +530,36 @@ test("only an administrator can publish documents and each action is audited", a
   workerClock.offsetMs = 0;
   const staleWorker = await app.request(healthPath, { headers: { cookie: adminCookie } });
   expect(await staleWorker.json()).toMatchObject({ worker: { seenRecently: false } });
-  const id = crypto.randomUUID();
-  const draft = { id, type: "privacy", language: "en", version: 1, content: "Approved test text" };
-  const noOrigin = await post("/v1/admin/privacy-documents", adminCookie, draft);
-  expect(noOrigin.status).toBe(403);
-  const created = await app.request("/v1/admin/privacy-documents", {
-    method: "POST",
-    headers: {
-      cookie: adminCookie,
-      origin: "http://127.0.0.1:3000",
-      "content-type": "application/json",
-    },
-    body: JSON.stringify(draft),
-  });
-  expect(created.status).toBe(201);
-  expect(await created.json()).toMatchObject({ ...draft, publishedAt: null });
-  expect((await post("/v1/admin/privacy-documents", studentCookie, draft)).status).toBe(403);
-  expect(await (await app.request("/v1/privacy/documents?language=en")).json()).toEqual([]);
-  const publishPath = `/v1/admin/privacy-documents/${id}/publish`;
+  // Los documentos ya no se editan: las rutas desaparecen. Una escritura del panel sigue
+  // exigiendo su origen.
+  for (const method of ["GET", "POST"])
+    expect(
+      (
+        await app.request("/v1/admin/privacy-documents", {
+          method,
+          headers: { cookie: adminCookie, origin: "http://127.0.0.1:3000" },
+        })
+      ).status,
+    ).toBe(404);
   const headers = {
     cookie: adminCookie,
     origin: "http://127.0.0.1:3000",
     "content-type": "application/json",
   };
-  expect((await app.request(publishPath, { method: "POST", headers, body: "{}" })).status).toBe(
-    422,
-  );
-  const published = await app.request(publishPath, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ confirmation: "PUBLICAR" }),
+  const noOrigin = await app.request("/v1/admin/ai/providers/openai", {
+    method: "PUT",
+    headers: { cookie: adminCookie, "content-type": "application/json" },
+    body: "{}",
   });
-  expect(published.status).toBe(200);
-  expect(await published.json()).toMatchObject({ id, type: "privacy", version: 1 });
-  expect(
-    (
-      await app.request(publishPath, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ confirmation: "PUBLICAR" }),
-      })
-    ).status,
-  ).toBe(200);
-  expect(
-    (await (await app.request("/v1/privacy/documents?language=en")).json()) as unknown[],
-  ).toHaveLength(1);
+  expect(noOrigin.status).toBe(403);
+  // Las acciones antiguas sobre documentos guardan su tipo y versión en el detalle.
+  await seed.query(
+    `INSERT INTO dominio.auditoria (id, categoria, actor_id, accion, objetivo_id, detalle)
+     SELECT gen_random_uuid(), 'admin', $1, action, gen_random_uuid(),
+       '{"kind": "document", "type": "privacy", "version": 1}'
+     FROM unnest(array['privacy_document.created', 'privacy_document.published']) action`,
+    [actorId],
+  );
   const audit = await app.request("/v1/admin/audit", { headers: { cookie: adminCookie } });
   expect(audit.status).toBe(200);
   const auditBody = (await audit.json()) as {
@@ -767,19 +813,6 @@ test("only an administrator can publish documents and each action is audited", a
     });
   expect((await suggest()).status).toBe(403);
   expect(outboundAi).toHaveLength(0);
-  const nextAiVersion = await seed.query<{ version: number }>(
-    "SELECT coalesce(max(version), 0)::integer + 1 AS version FROM dominio.documentos_privacidad WHERE tipo = 'ai' AND idioma = 'es'",
-  );
-  const aiDocumentId = crypto.randomUUID();
-  await seed.query(
-    `INSERT INTO dominio.documentos_privacidad
-     (id, tipo, idioma, version, contenido, publicado_en)
-     VALUES ($1, 'ai', 'es', $2, 'Documento sintético de prueba', now())`,
-    [aiDocumentId, nextAiVersion.rows[0]?.version],
-  );
-  expect((await post("/v1/me/consents", adminCookie, { documentId: aiDocumentId })).status).toBe(
-    200,
-  );
   await acceptCurrentDocuments(app.request, adminCookie);
   const suggestion = await suggest();
   expect(suggestion.status).toBe(200);
@@ -1216,7 +1249,23 @@ test("only an administrator can publish documents and each action is audited", a
   expect(exportBody.data.deletionRequest).toMatchObject([
     { status: "pending", executeAt: expect.any(String) },
   ]);
-  expect(exportBody.data.consents?.length).toBeGreaterThan(0);
+  // La exportación muestra la aceptación vigente de cada texto; la IA quedó revocada.
+  expect(
+    (exportBody.data.consents as Array<Record<string, unknown>> | undefined)
+      ?.slice()
+      .sort((a, b) => String(a.type).localeCompare(String(b.type)))
+      .map((item) => ({ ...item, recordedAt: typeof item.recordedAt })),
+  ).toEqual(
+    (["ai", "privacy", "terms"] as const).map((type) => ({
+      id: document(type).id,
+      documentId: document(type).id,
+      type,
+      version: 1,
+      language: "es",
+      decision: type === "ai" ? "revoked" : "accepted",
+      recordedAt: "string",
+    })),
+  );
   expect(exportBody.data.aiUsage).toHaveLength(1);
   expect(exportText).not.toContain(studentEmail);
   expect(exportText).not.toContain(otherActivityId);
@@ -1243,8 +1292,7 @@ test("only an administrator can publish documents and each action is audited", a
     .join("; ");
   expect(challengeCookie).toBeTruthy();
   expect(
-    (await app.request("/v1/admin/privacy-documents", { headers: { cookie: challengeCookie } }))
-      .status,
+    (await app.request("/v1/admin/audit", { headers: { cookie: challengeCookie } })).status,
   ).toBe(401);
   const reusedBackupCode = await app.request("/v1/auth/two-factor/verify-backup-code", {
     method: "POST",
@@ -1280,14 +1328,14 @@ test("only an administrator can publish documents and each action is audited", a
     .getSetCookie()
     .map((value) => value.split(";")[0])
     .join("; ");
-  expect(
-    (await app.request("/v1/admin/privacy-documents", { headers: { cookie: freshCookie } })).status,
-  ).toBe(200);
+  expect((await app.request("/v1/admin/audit", { headers: { cookie: freshCookie } })).status).toBe(
+    200,
+  );
   const limiter = createAdminRateLimiter(authPool, authSecret, () => adminRateAt);
   let rate = await limiter.check(actorId as string, "POST");
   for (let index = 0; index < 30; index++) rate = await limiter.check(actorId as string, "POST");
   expect(rate.allowed).toBe(false);
-  const limited = await app.request("/v1/admin/privacy-documents", {
+  const limited = await app.request("/v1/admin/ai/routes/assistant_chat/test", {
     method: "POST",
     headers: {
       cookie: freshCookie,
@@ -1299,9 +1347,9 @@ test("only an administrator can publish documents and each action is audited", a
   expect(limited.status).toBe(429);
   expect(limited.headers.get("retry-after")).toMatch(/^\d{1,2}$/);
   expect(await limited.json()).toMatchObject({ code: "RATE_LIMITED" });
-  expect(
-    (await app.request("/v1/admin/privacy-documents", { headers: { cookie: freshCookie } })).status,
-  ).toBe(200);
+  expect((await app.request("/v1/admin/audit", { headers: { cookie: freshCookie } })).status).toBe(
+    200,
+  );
   const disabled = await app.request("/v1/auth/two-factor/disable", {
     method: "POST",
     headers: {
@@ -1314,10 +1362,10 @@ test("only an administrator can publish documents and each action is audited", a
   expect(disabled.status).toBe(200);
   const disabledCookie = disabled.headers.get("set-cookie")?.split(";")[0] ?? "";
   expect(disabledCookie).toBeTruthy();
-  expect(
-    (await app.request("/v1/admin/privacy-documents", { headers: { cookie: freshCookie } })).status,
-  ).toBe(401);
-  const withoutMfa = await app.request("/v1/admin/privacy-documents", {
+  expect((await app.request("/v1/admin/audit", { headers: { cookie: freshCookie } })).status).toBe(
+    401,
+  );
+  const withoutMfa = await app.request("/v1/admin/audit", {
     headers: { cookie: disabledCookie },
   });
   expect(withoutMfa.status).toBe(403);
@@ -1345,8 +1393,7 @@ test("only an administrator can publish documents and each action is audited", a
   expect(reenrolled.status).toBe(200);
   const reenrolledCookie = reenrolled.headers.get("set-cookie")?.split(";")[0] ?? "";
   expect(
-    (await app.request("/v1/admin/privacy-documents", { headers: { cookie: reenrolledCookie } }))
-      .status,
+    (await app.request("/v1/admin/audit", { headers: { cookie: reenrolledCookie } })).status,
   ).toBe(200);
 });
 
@@ -1534,26 +1581,9 @@ test("sign up requires the current terms and a new version blocks the app until 
     rateLimitEnabled: false,
     requireSignupConsent: true,
   });
-  const nextVersion = async (type: "terms" | "privacy" | "ai") =>
-    (
-      await seed.query<{ version: number }>(
-        `SELECT coalesce(max(version), 0)::integer + 1 AS version
-         FROM dominio.documentos_privacidad WHERE tipo = $1 AND idioma = 'es'`,
-        [type],
-      )
-    ).rows[0]?.version;
-  const publish = async (type: "terms" | "privacy" | "ai") => {
-    const id = crypto.randomUUID();
-    await seed.query(
-      `INSERT INTO dominio.documentos_privacidad (id, tipo, version, idioma, contenido, publicado_en)
-       VALUES ($1, $2, $3, 'es', 'Texto de prueba', now())`,
-      [id, type, await nextVersion(type)],
-    );
-    return id;
-  };
-  const terms = await publish("terms");
-  const privacy = await publish("privacy");
-  const ai = await publish("ai");
+  const [terms, privacy, ai] = (["terms", "privacy", "ai"] as const).map(
+    (type) => document(type).id,
+  ) as [string, string, string];
   const signUp = (email: string, acceptedDocuments?: string[]) =>
     withConsent.handler(
       new Request("http://127.0.0.1:3000/v1/auth/sign-up/email", {
@@ -1581,23 +1611,26 @@ test("sign up requires the current terms and a new version blocks the app until 
   const accepted = await signUp(email, [terms, privacy, ai]);
   expect(accepted.status).toBe(200);
   const cookie = accepted.headers.get("set-cookie")?.split(";")[0] ?? "";
-  const recorded = await seed.query<{ documentId: string }>(
-    `SELECT c.documento_id AS "documentId" FROM dominio.consentimientos c
-     JOIN autenticacion.usuarios u ON u.id = c.usuario_id
-     WHERE u.correo = $1 AND c.decision = 'accepted'`,
+  const recorded = await seed.query(
+    `SELECT terminos_version AS terms, privacidad_version AS privacy,
+       consentimiento_ia_version AS ai, consentimiento_ia_decision AS decision
+     FROM autenticacion.usuarios WHERE correo = $1`,
     [email],
   );
-  expect(recorded.rows.map((row) => row.documentId).sort()).toEqual([terms, privacy, ai].sort());
+  expect(recorded.rows).toEqual([{ terms: 1, privacy: 1, ai: 1, decision: "accepted" }]);
   // Aceptado todo, la API deja pasar (la ruta no existe en esta app de prueba).
   expect((await app.request("/v1/activities", { headers: { cookie } })).status).toBe(404);
 
-  const terms2 = await publish("terms");
+  // Como una cuenta cuya aceptación es de otra versión que la vigente.
+  await seed.query("UPDATE autenticacion.usuarios SET terminos_version = 2 WHERE correo = $1", [
+    email,
+  ]);
   const blocked = await app.request("/v1/activities", { headers: { cookie } });
   expect(blocked.status).toBe(403);
   expect(await blocked.json()).toMatchObject({ code: "CONSENT_REQUIRED" });
   // Leer y aceptar documentos, el perfil y cerrar sesión siguen disponibles.
   expect((await app.request("/v1/me/consents", { headers: { cookie } })).status).toBe(200);
-  expect((await post("/v1/me/consents", cookie, { documentId: terms2 })).status).toBe(200);
+  expect((await post("/v1/me/consents", cookie, { documentId: terms })).status).toBe(200);
   expect((await app.request("/v1/activities", { headers: { cookie } })).status).toBe(404);
   await withConsent.pool.end();
 });

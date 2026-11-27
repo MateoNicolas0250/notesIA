@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { legalDocuments } from "@notesia/contracts";
 import {
   assertApprovedLocalDatabase,
   createActivityRepository,
@@ -42,10 +43,12 @@ const admin = new Client({
   user: "postgres",
   database: "postgres",
 });
+const documentId = (type: string) =>
+  legalDocuments.find((document) => document.type === type)?.id as string;
 const documentIds = {
-  terms: crypto.randomUUID(),
-  privacy: crypto.randomUUID(),
-  ai: crypto.randomUUID(),
+  terms: documentId("terms"),
+  privacy: documentId("privacy"),
+  ai: documentId("ai"),
 };
 const fixedNow = new Date("2026-09-24T12:00:00.000Z");
 let seed: Pool | undefined;
@@ -66,14 +69,6 @@ beforeAll(async () => {
     .filter((name) => /^\d{4}_.+\.sql$/.test(name))
     .sort())
     await seed.query(readFileSync(join(migrations, file), "utf8"));
-  await seed.query(
-    `INSERT INTO dominio.documentos_privacidad
-       (id, tipo, version, idioma, contenido, publicado_en)
-     VALUES ($1, 'terms', 1, 'es', 'Términos sintéticos de prueba', now()),
-            ($2, 'privacy', 1, 'es', 'Privacidad sintética de prueba', now()),
-            ($3, 'ai', 1, 'es', 'IA sintética de prueba', now())`,
-    [documentIds.terms, documentIds.privacy, documentIds.ai],
-  );
   const auth = createAuth({
     databaseUrl: testUrl.toString(),
     secret: crypto.randomUUID().replaceAll("-", "") + crypto.randomUUID().replaceAll("-", ""),

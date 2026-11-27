@@ -1,6 +1,7 @@
 # Esquema de base de datos
 
-El DDL de referencia se encuentra en `database/schema.sql`.
+La instantánea de referencia del esquema vigente (22 tablas) está en `database/schema.sql`;
+las migraciones de `packages/db/migrations` son la fuente de verdad.
 
 ## Principios
 
@@ -10,7 +11,7 @@ El DDL de referencia se encuentra en `database/schema.sql`.
 - Clientes solo mediante API.
 - `version` para control optimista.
 - `eliminado_en` para entidades sincronizables que requieren tombstone.
-- Auditoría y consentimiento append-only.
+- Auditoría append-only. La aceptación de los textos legales se guarda en la cuenta, con versión y fecha.
 - Secretos fuera de texto plano.
 - `jsonb` solo para payload flexible, no para evitar relaciones centrales.
 - Todos los identificadores de base de datos (esquemas, tablas, columnas, tipos, índices, constraints, funciones, triggers) en español `snake_case`. Los valores de enums se mantienen en inglés porque viajan por la API.
@@ -22,20 +23,24 @@ El DDL de referencia se encuentra en `database/schema.sql`.
 
 | Tabla | Función |
 |---|---|
-| `usuarios` | Cuenta y estado, perfil, rol del panel, solicitud de eliminación y estado de la planificación. |
-| `credenciales_autenticacion` | Hash de contraseña de referencia. |
-| `sesiones_autenticacion` | Sesiones revocables. |
+| `usuarios` | Cuenta y estado, perfil, rol del panel, solicitud de eliminación, estado de la planificación y última decisión sobre cada texto legal. |
+| `cuentas` | Credenciales de Better Auth (hash de la contraseña). |
+| `almacen_seguro` | Sesiones y verificaciones de Better Auth, cifradas y revocables. |
+| `segundos_factores` | Segundo factor del personal del panel. |
+| `correos_autenticacion` | Cola de correos cifrados de verificación y recuperación. |
 | `preferencias_usuario` | Límites de estudio, notificaciones, horas silenciosas y preferencias de avisos. |
 
 La migración 0077 retiró `roles_usuario` y `solicitudes_eliminacion`, que pasan a columnas de `autenticacion.usuarios`. Rol: `rol` (`admin`, `support` o NULL), `rol_version` (0 sin rol), `rol_asignado_en` (una sesión de administración anterior a esta fecha exige entrar de nuevo con segundo factor) y `rol_actualizado_en`. Eliminación: `eliminacion_estado` (`pending`, `blocked` o NULL), `eliminacion_motivo_bloqueo`, `eliminacion_politica_hash`, `eliminacion_solicitada_en` y `eliminacion_ejecutar_en`, todas vacías o la solicitud completa (CHECK), con índice parcial de pendientes. Better Auth no las declara en `additionalFields`, así que el registro y la actualización de usuario no pueden escribirlas ni devolverlas; la API tampoco expone la huella de la política. Quitar un rol lo deja en NULL y versión 0. La reversión recupera las dos tablas con sus valores actuales.
 
 La migración 0078 retiró `perfiles_usuario`, `revisiones_planificacion` y `planificacion_automatica`, que pasan a columnas de `autenticacion.usuarios`, y unió `preferencias_avisos` en `preferencias_usuario` (quedan 25 tablas). Perfil: `nombre`, `avatar` (obligatorio, con valor predeterminado), `idioma`, `zona_horaria`, `configuracion_inicial_en`, `perfil_version`, `perfil_creado_en` y `perfil_actualizado_en`. Planificación: `revision_planificacion` y `plan_automatico_revision`, `plan_automatico_fecha` y `plan_automatico_intentado_en`, las tres vacías (sin intentos) o completas. Preferencias de avisos: `anticipacion_plazo_minutos`, `anticipacion_bloque_minutos`, `enfriamiento_riesgo_minutos`, `avisos_version` y `avisos_actualizado_en`. Perfil, preferencias y avisos conservan versiones y fechas separadas. La revisión la avanzan los triggers de actividades, horas ocupadas, horario de estudio y límites de las preferencias, y un trigger `BEFORE UPDATE` de la cuenta al cambiar la zona horaria (el resto del perfil ya no la avanza); no cambia `actualizado_en`. Esa fila de la cuenta es el bloqueo del plan y del riesgo, con `FOR NO KEY UPDATE` para no detener a quien solo la referencia; por eso el borrado de cuentas toma `FOR UPDATE SKIP LOCKED` y el programador de avisos no la bloquea. La aplicación ya no puede borrar preferencias. La reversión recupera las cuatro tablas con sus valores actuales.
 
-La migración 0079 retiró `latido_procesos` (quedan 24 tablas): la API pregunta la salud al worker por HTTP. Además, `notesia_app` solo puede cambiar de `configuracion_ia` las columnas que no la identifican (no `clave`, `tipo` ni `id`).
+La migración 0080 retiró `documentos_privacidad` y `consentimientos` (quedan 22 tablas). Los textos legales quedan fijos en el código, en `packages/contracts/src/legal-documents.ts`: una sola copia que va en la APK y usan también la API y el panel. La cuenta guarda la última decisión sobre cada uno: `terminos_version` y `terminos_aceptados_en`; `privacidad_version` y `privacidad_aceptada_en`; y `consentimiento_ia_version`, `consentimiento_ia_decision` (`accepted` o `revoked`) y `consentimiento_ia_en`. Cada grupo está completo o vacío (CHECK). Solo la API las escribe y Better Auth no las declara. Una aceptación se conservó solo si su texto era exactamente el incluido (por huella SHA-256 del contenido); si alguna vigente era de otro texto, la migración se niega sin cambiar nada. El historial de decisiones queda solo en el respaldo. La reversión recupera las dos tablas con los textos del código y la última decisión de cada cuenta (ver `docs/LOCAL_DEVELOPMENT.md`).
+
+La migración 0079 retiró `latido_procesos` (quedaron 24 tablas): la API pregunta la salud al worker por HTTP. Además, `notesia_app` solo puede cambiar de `configuracion_ia` las columnas que no la identifican (no `clave`, `tipo` ni `id`).
 
 La migración 0076 unió `correos_recuperacion` y `correos_verificacion` en `autenticacion.correos_autenticacion`. `tipo` (`recovery` o `verification`) elige la clave de cifrado, por eso cada consulta de la cola, de reintentos y de salud filtra por él; el contenido se copia sin volver a cifrar. Solo la verificación exige `expira_en > creado_en` y un contenido de hasta 4096 bytes. La aplicación no puede borrar filas ni cambiar `tipo`. La reversión devuelve cada correo a su tabla.
 
-> Better Auth genera sus propias tablas. Sus nombres se renombran vía configuración (`modelName`/`fields`) a `autenticacion.usuarios`, `autenticacion.cuentas` y `autenticacion.almacen_seguro`, sustituyendo las tablas de autenticación de referencia y manteniendo `usuarios.id` como frontera del dominio o adaptando las FK mediante ADR. No hay tabla de verificaciones: se guardan cifradas en `almacen_seguro` (la migración 0067 retiró `autenticacion.verificaciones`).
+> Better Auth usa sus propias tablas, renombradas vía configuración (`modelName`/`fields`) a `autenticacion.usuarios`, `autenticacion.cuentas`, `autenticacion.almacen_seguro` y `autenticacion.segundos_factores`; `usuarios.id` es la frontera del dominio. No hay tabla de verificaciones: se guardan cifradas en `almacen_seguro` (la migración 0067 retiró `autenticacion.verificaciones`).
 
 ### Académico
 
@@ -72,22 +77,18 @@ La migración 0070 retiró «Un día diferente» (`excepciones_disponibilidad` y
 |---|---|
 | `configuracion_ia` | Conexiones a OpenAI, Anthropic o DeepSeek y, por caso de uso (asistente y configuración inicial), su proveedor, modelo, límites y precios. |
 | `uso_ia` | Tokens, costo, latencia y estado de cada llamada, sin prompt ni respuesta. Conserva también los casos retirados. |
-| `recomendaciones_ia` | Salida estructurada y decisión. |
-| `eventos_recomendacion_ia` | Historial de aceptación/rechazo. |
+| `sesiones_asistente` | Conversaciones con el asistente (mensajes en `contenido` jsonb); una activa por estudiante, las cerradas quedan en el servidor. |
 
 La migración 0072 unió `proveedores_ia` y `rutas_ia` en `configuracion_ia` y retiró el proveedor de respaldo (con `transiciones_ia`), las consultas sin respuesta (`sin_respuesta_ia`), las sugerencias editables (`sugerencias_asistente`; ahora son una lista fija en la API) y las rutas de los casos sin pantalla. Las claves se copian cifradas tal cual y cada proveedor conserva su id, que usa la auditoría. Lo retirado queda solo en el respaldo; la reversión recupera las cinco tablas con los proveedores, las dos rutas vigentes y las 50 sugerencias de 0061.
 
-### Notificaciones y privacidad
+### Notificaciones y reportes
 
 | Tabla | Función |
 |---|---|
-| `preferencias_notificacion` | Preferencias por tipo. |
 | `notificaciones` | Aviso en la app, lectura y estado de su envío push. |
+| `dispositivos_push` | Teléfonos registrados, con el token cifrado. |
 | `anuncios` | Avisos escritos desde el panel, para un estudiante o para todos; cada uno crea una notificación por destinatario y queda en la auditoría. |
-| `sesiones_asistente` | Conversaciones con el asistente (mensajes en `contenido` jsonb); una activa por estudiante, las cerradas quedan en el servidor. |
 | `reportes` | Problemas y sugerencias del estudiante; los atiende soporte. `historial` (JSONB) guarda en orden la creación, asignación, cambios de estado y respuestas. |
-| `documentos_privacidad` | Versiones de términos, privacidad e IA. |
-| `registros_consentimiento` | Decisiones inmutables. |
 
 La migración 0075 retiró `historial_reportes`. Cada entrada de `reportes.historial` es `{id, action, actorId, detail, recordedAt}` (fecha en UTC con microsegundos) y la base la protege como bitácora: la aplicación solo puede añadir entradas válidas de una cuenta existente, no puede reescribirlas ni borrar el reporte, y la única excepción es dejar `actorId` en null cuando la cuenta ya no existe, lo que hace un trigger al borrarla. `actorId` es interno: el estudiante nunca recibe el historial y el panel muestra el correo del actor. El borrado en cascada de la cuenta del estudiante sigue eliminando sus reportes. La reversión recupera la tabla con todas las entradas.
 
@@ -99,7 +100,7 @@ La migración 0074 retiró la cola push (`envios_push`) y `bandeja_salida`. El e
 |---|---|
 | `auditoria` | Acciones sensibles. `categoria = 'admin'`: acciones del panel con actor, afectado y `detalle` (documento, proveedor de IA o sugerencia). `categoria = 'deletion'`: eliminación de cuentas sin identificadores directos, purgada al vencer su retención. Cada categoría tiene su forma por CHECK y la aplicación solo lee y añade. La migración 0068 unió `auditoria_admin` y `auditoria_eliminaciones`. |
 | `claves_idempotencia` | Deduplicación de mutaciones. |
-| `configuracion_sistema` | Configuración global no secreta. |
+| `public.migraciones` | Técnica: versión y suma de verificación de cada migración aplicada. |
 
 ## Relaciones
 
@@ -114,10 +115,10 @@ erDiagram
     planes ||--o{ bloques_plan : contiene
     planes |o--o{ planes : deriva
     actividades ||--o{ bloques_plan : distribuye
-    usuarios ||--o{ recomendaciones_ia : recibe
+    usuarios ||--o{ uso_ia : consume
     configuracion_ia |o--o{ configuracion_ia : usa_proveedor
     usuarios ||--o{ notificaciones : recibe
-    usuarios ||--o{ registros_consentimiento : decide
+    usuarios ||--o{ reportes : crea
 ```
 
 ## Campos clave
@@ -166,7 +167,7 @@ Una fila no cruza medianoche. Se divide cuando hace falta.
 - `draft`: preview editable;
 - `active`: versión aplicada;
 - `superseded`: reemplazada;
-- `rejected`/`expired`: no aplicable.
+- `rejected`: no aplicable.
 
 `plan_base_id` referencia otro plan del mismo usuario; al borrar el plan base queda en `NULL` (`ON DELETE SET NULL (plan_base_id)`).
 
@@ -174,7 +175,7 @@ Un índice parcial permite solo un plan activo por usuario.
 
 ### `bloques_plan`
 
-Contiene snapshot de título (`titulo_instantanea`) para conservar historial. Una restricción de exclusión evita solapamientos activos del mismo usuario.
+Cada bloque apunta a su actividad y a su plan y guarda inicio, fin y si está bloqueado. La API y el motor validan que no se solapen.
 
 ### Configuración IA
 
@@ -196,7 +197,7 @@ El modelo se almacena como string configurable. No se hardcodea “latest”.
 | API key IA | Crítico | Secret manager/envelope; write-only. |
 | Correo | Personal | Acceso limitado; no logs. |
 | Actividad/agenda | Personal | No logs; minimizar ante IA. |
-| Consentimiento | Legal | Append-only y versionado. |
+| Consentimiento | Legal | Versión y fecha en la cuenta; solo las escribe la API. |
 | Auditoría | Sensible | Permiso admin y retención. |
 
 ## Índices esenciales
@@ -204,9 +205,7 @@ El modelo se almacena como string configurable. No se hardcodea “latest”.
 - usuario + estado + fecha límite en actividades;
 - usuario + intervalo en eventos/bloques;
 - plan activo parcial;
-- recomendaciones pendientes;
-- notificaciones por estado/fecha;
-- eventos de salida por estado/disponibilidad;
+- notificaciones por usuario y fecha, y envíos push pendientes;
 - auditoría del panel por fecha y eliminaciones por vencimiento.
 
 ## Constraints esenciales
@@ -219,25 +218,19 @@ El modelo se almacena como string configurable. No se hardcodea “latest”.
 - una cuenta de proveedor por `(proveedor_id, cuenta_id)`;
 - una fila de IA por proveedor y por caso de uso, y cada uso con un proveedor que existe;
 - un plan activo por usuario;
-- sin solapamiento de bloques activos;
+- cada decisión sobre un texto legal, completa o ausente;
 - última mutación de una actividad y su tipo, siempre juntos.
 
 ## Soft delete
 
-Usan `eliminado_en`:
-
-- usuarios;
-- eventos_calendario;
-- actividades;
-- reglas de disponibilidad.
+`actividades` usa `eliminado_en`. `eventos_calendario`, `reglas_disponibilidad` y `subtareas`
+usan `archivado_en` (`actividades` conserva además esa columna).
 
 No usan soft delete:
 
-- consentimientos;
 - auditoría;
-- historial de reportes;
-- uso IA;
-- eventos de salida según retención.
+- historial de reportes (dentro de cada reporte);
+- uso IA.
 
 ## Alcance y autorización
 

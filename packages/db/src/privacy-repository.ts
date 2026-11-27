@@ -1,6 +1,11 @@
-import type { Pool, PoolClient } from "pg";
+import type { Pool } from "pg";
+import {
+  type LegalDocumentType,
+  legalDocumentIdentities,
+  legalDocuments,
+} from "../../contracts/src/legal-documents";
 
-export type PrivacyType = "terms" | "privacy" | "ai";
+export type PrivacyType = LegalDocumentType;
 export type PrivacyLanguage = "es" | "en";
 export type PrivacyDecision = "accepted" | "revoked";
 
@@ -22,143 +27,93 @@ export type ConsentRecord = {
   recordedAt: Date;
 };
 
-const documentColumns = `id, tipo AS type, version, idioma AS language,
-  contenido AS content, publicado_en AS "publishedAt"`;
-const consentColumns = `c.id, c.documento_id AS "documentId", d.tipo AS type,
-  d.version, d.idioma AS language, c.decision, c.registrado_en AS "recordedAt"`;
+/** La cuenta guarda, por tipo, la versión de su última decisión; la de IA puede revocarse. */
+type DecisionRow = {
+  type: PrivacyType;
+  version: number;
+  decision: PrivacyDecision;
+  recordedAt: Date;
+};
 
-async function withUserLock<T>(
-  pool: Pool,
-  userId: string,
-  work: (client: PoolClient) => Promise<T>,
-) {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`privacy:${userId}`]);
-    const result = await work(client);
-    await client.query("COMMIT");
-    return result;
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => {});
-    throw error;
-  } finally {
-    client.release();
-  }
+const decisionsSql = `SELECT current.type, current.version, current.decision, current."recordedAt"
+  FROM autenticacion.usuarios u
+  CROSS JOIN LATERAL (VALUES
+    ('ai', u.consentimiento_ia_version, u.consentimiento_ia_decision, u.consentimiento_ia_en),
+    ('privacy', u.privacidad_version, 'accepted', u.privacidad_aceptada_en),
+    ('terms', u.terminos_version, 'accepted', u.terminos_aceptados_en)
+  ) current (type, version, decision, "recordedAt")
+  WHERE u.id = $1 AND current.version IS NOT NULL
+  ORDER BY current.type`;
+
+/** Escribe la aceptación solo si cambia: repetirla conserva la fecha de la primera. */
+const acceptSql: Record<PrivacyType, string> = {
+  terms: `UPDATE autenticacion.usuarios SET terminos_version = $2, terminos_aceptados_en = now()
+    WHERE id = $1 AND terminos_version IS DISTINCT FROM $2`,
+  privacy: `UPDATE autenticacion.usuarios
+    SET privacidad_version = $2, privacidad_aceptada_en = now()
+    WHERE id = $1 AND privacidad_version IS DISTINCT FROM $2`,
+  ai: `UPDATE autenticacion.usuarios SET consentimiento_ia_version = $2,
+      consentimiento_ia_decision = 'accepted', consentimiento_ia_en = now()
+    WHERE id = $1 AND (consentimiento_ia_version IS DISTINCT FROM $2
+      OR consentimiento_ia_decision IS DISTINCT FROM 'accepted')`,
+};
+
+/** El registro lleva el id del documento: no queda historial que distinga decisiones. */
+function toRecord({ type, version, decision, recordedAt }: DecisionRow): ConsentRecord | null {
+  const document = legalDocumentIdentities.find(
+    (item) => item.type === type && item.version === version,
+  );
+  if (!document) return null;
+  const { id, language } = document;
+  return { id, documentId: id, type, version, language, decision, recordedAt };
 }
 
+const currentDocuments = (language: PrivacyLanguage) =>
+  legalDocuments.filter((document) => document.language === language);
+
 export function createPrivacyRepository(pool: Pool) {
+  async function currentConsents(userId: string) {
+    const result = await pool.query<DecisionRow>(decisionsSql, [userId]);
+    return result.rows.flatMap((row) => toRecord(row) ?? []);
+  }
+  const consentOf = async (userId: string, type: PrivacyType) =>
+    (await currentConsents(userId)).find((consent) => consent.type === type) ?? null;
+
   return {
-    async published(language: PrivacyLanguage) {
-      const result = await pool.query<PrivacyDocument>(
-        `SELECT DISTINCT ON (tipo) ${documentColumns}
-         FROM dominio.documentos_privacidad
-         WHERE idioma = $1 AND publicado_en IS NOT NULL
-         ORDER BY tipo, version DESC`,
-        [language],
-      );
-      return result.rows;
+    async published(language: PrivacyLanguage): Promise<PrivacyDocument[]> {
+      return currentDocuments(language).map((document) => ({
+        ...document,
+        publishedAt: new Date(document.publishedAt),
+      }));
     },
     /** Ids de la versión vigente de términos, privacidad e IA: los que exige usar la app. */
     async requiredDocumentIds(language: PrivacyLanguage) {
-      const result = await pool.query<{ id: string }>(
-        `SELECT DISTINCT ON (tipo) id FROM dominio.documentos_privacidad
-         WHERE idioma = $1 AND publicado_en IS NOT NULL AND tipo IN ('terms', 'privacy', 'ai')
-         ORDER BY tipo, version DESC`,
-        [language],
-      );
-      return result.rows.map((row) => row.id);
+      return currentDocuments(language).map((document) => document.id);
     },
     /** Hay algún documento obligatorio vigente cuya última decisión no es aceptarlo. */
     async missingRequired(userId: string, language: PrivacyLanguage) {
-      const result = await pool.query<{ missing: boolean }>(
-        `SELECT EXISTS (
-           SELECT 1 FROM (
-             SELECT DISTINCT ON (tipo) id, tipo FROM dominio.documentos_privacidad
-             WHERE idioma = $2 AND publicado_en IS NOT NULL AND tipo IN ('terms', 'privacy', 'ai')
-             ORDER BY tipo, version DESC
-           ) vigente
-           WHERE NOT EXISTS (
-             SELECT 1 FROM (
-               SELECT DISTINCT ON (d.tipo) c.documento_id, c.decision
-               FROM dominio.consentimientos c
-               JOIN dominio.documentos_privacidad d ON d.id = c.documento_id
-               WHERE c.usuario_id = $1 AND d.tipo = vigente.tipo
-               ORDER BY d.tipo, c.orden DESC
-             ) ultima
-             WHERE ultima.documento_id = vigente.id AND ultima.decision = 'accepted'
-           )
-         ) AS missing`,
-        [userId, language],
+      const accepted = new Set(
+        (await currentConsents(userId))
+          .filter((consent) => consent.decision === "accepted")
+          .map((consent) => consent.documentId),
       );
-      return result.rows[0]?.missing ?? false;
+      return currentDocuments(language).some((document) => !accepted.has(document.id));
     },
-    async currentConsents(userId: string) {
-      const result = await pool.query<ConsentRecord>(
-        `SELECT DISTINCT ON (d.tipo) ${consentColumns}
-         FROM dominio.consentimientos c
-         JOIN dominio.documentos_privacidad d ON d.id = c.documento_id
-         WHERE c.usuario_id = $1
-         ORDER BY d.tipo, c.orden DESC`,
-        [userId],
-      );
-      return result.rows;
-    },
+    currentConsents,
     async accept(userId: string, documentId: string) {
-      return withUserLock(pool, userId, async (client) => {
-        const current = await client.query<PrivacyDocument>(
-          `SELECT ${documentColumns} FROM dominio.documentos_privacidad d
-           WHERE d.id = $1 AND d.publicado_en IS NOT NULL
-             AND NOT EXISTS (
-               SELECT 1 FROM dominio.documentos_privacidad newer
-               WHERE newer.tipo = d.tipo AND newer.idioma = d.idioma
-                 AND newer.publicado_en IS NOT NULL AND newer.version > d.version
-             )`,
-          [documentId],
-        );
-        const document = current.rows[0];
-        if (!document) return null;
-        const previous = await client.query<ConsentRecord>(
-          `SELECT ${consentColumns} FROM dominio.consentimientos c
-           JOIN dominio.documentos_privacidad d ON d.id = c.documento_id
-           WHERE c.usuario_id = $1 AND d.tipo = $2
-           ORDER BY c.orden DESC LIMIT 1`,
-          [userId, document.type],
-        );
-        if (previous.rows[0]?.decision === "accepted" && previous.rows[0].documentId === documentId)
-          return previous.rows[0];
-        const id = crypto.randomUUID();
-        const inserted = await client.query<ConsentRecord>(
-          `WITH inserted AS (
-             INSERT INTO dominio.consentimientos (id, usuario_id, documento_id, decision)
-             VALUES ($1, $2, $3, 'accepted') RETURNING *
-           ) SELECT ${consentColumns} FROM inserted c
-             JOIN dominio.documentos_privacidad d ON d.id = c.documento_id`,
-          [id, userId, documentId],
-        );
-        return inserted.rows[0] ?? null;
-      });
+      const document = legalDocuments.find((item) => item.id === documentId);
+      if (!document) return null;
+      await pool.query(acceptSql[document.type], [userId, document.version]);
+      return consentOf(userId, document.type);
     },
     async revokeAi(userId: string) {
-      return withUserLock(pool, userId, async (client) => {
-        const previous = await client.query<ConsentRecord>(
-          `SELECT ${consentColumns} FROM dominio.consentimientos c
-           JOIN dominio.documentos_privacidad d ON d.id = c.documento_id
-           WHERE c.usuario_id = $1 AND d.tipo = 'ai'
-           ORDER BY c.orden DESC LIMIT 1`,
-          [userId],
-        );
-        if (previous.rows[0]?.decision !== "accepted") return previous.rows[0] ?? null;
-        const inserted = await client.query<ConsentRecord>(
-          `WITH inserted AS (
-             INSERT INTO dominio.consentimientos (id, usuario_id, documento_id, decision)
-             VALUES ($1, $2, $3, 'revoked') RETURNING *
-           ) SELECT ${consentColumns} FROM inserted c
-             JOIN dominio.documentos_privacidad d ON d.id = c.documento_id`,
-          [crypto.randomUUID(), userId, previous.rows[0].documentId],
-        );
-        return inserted.rows[0] ?? null;
-      });
+      await pool.query(
+        `UPDATE autenticacion.usuarios
+         SET consentimiento_ia_decision = 'revoked', consentimiento_ia_en = now()
+         WHERE id = $1 AND consentimiento_ia_decision = 'accepted'`,
+        [userId],
+      );
+      return consentOf(userId, "ai");
     },
   };
 }
