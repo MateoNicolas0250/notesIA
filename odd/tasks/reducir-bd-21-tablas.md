@@ -28,7 +28,7 @@ Cada tarea incluye migración (desde 0067), traspaso, pruebas, contratos y docum
 - [x] **T1** Primero endurecer la prueba de datos (A1, L16); luego `auditoria` única (copiar detalle) · 49 · S4, S5 · alto · delegada (contexto largo) · commit `3b8fd87`
 - [x] **T2** Racha y cursor · 47 · S6 · medio · delegada (contexto largo) · commit `5797022`
 - [x] **T3** Excepciones, ventanas y series · 44 · S4, S6, S8 · medio · delegada (contexto largo) · commit `a4a91ce`
-- [x] **T4** Historial y tiempo registrado · 42 · S4, S6, S8 · alto · delegada (contexto largo)
+- [x] **T4** Historial y tiempo registrado · 42 · S4, S6, S8 · alto · delegada (contexto largo) · commit `c6d06e6`
 - [ ] **T5** `configuracion_ia` y sugerencias · 38 · S3, S6 · alto
 - [ ] **T6** Tres tablas de riesgo y trabajo sin asignar · 35 · S6 · alto
 - [ ] **T7** Cola push y bandeja de salida · 33 · S6 · alto
