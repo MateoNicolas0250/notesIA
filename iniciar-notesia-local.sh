@@ -10,6 +10,16 @@ SESSION_FILE="${RUNTIME_DIR}/notesia-local-${UID}.kitty-session"
 export PATH="${HOME}/.bun/bin:${HOME}/Android/Sdk/platform-tools:${PATH}"
 export ANDROID_HOME="${ANDROID_HOME:-${HOME}/Android/Sdk}"
 
+# Puerto de la API en esta computadora. El teléfono sigue usando su 3000 (adb reverse lo
+# redirige), y por eso las direcciones de autenticación no cambian.
+API_PORT="${NOTESIA_API_PORT:-3000}"
+if [[ "$API_PORT" != 3000 ]]; then
+  export NOTESIA_API_PORT="$API_PORT"
+  export NOTESIA_API_URL="http://127.0.0.1:${API_PORT}" # proxy del panel
+  grep -qE '^(export )?BETTER_AUTH_URL=' "${PROJECT_DIR}/.env" 2>/dev/null ||
+    export BETTER_AUTH_URL="${BETTER_AUTH_URL:-http://127.0.0.1:3000}"
+fi
+
 info() {
   printf '[NotesIA] %s\n' "$*"
 }
@@ -25,6 +35,9 @@ Uso:
   ./iniciar-notesia-local.sh           Abre todo NotesIA en una ventana de Kitty.
   ./iniciar-notesia-local.sh --check   Comprueba el entorno sin abrir Kitty.
   ./iniciar-notesia-local.sh --help    Muestra esta ayuda.
+
+Si el puerto 3000 de la computadora está ocupado:
+  NOTESIA_API_PORT=3300 ./iniciar-notesia-local.sh
 
 La ventana contiene pestañas para API, worker, admin, Metro y Android.
 La pestaña Android espera un dispositivo USB autorizado, configura adb reverse,
@@ -93,9 +106,9 @@ preflight() {
 
   local port
   # 3101: salud del worker, que la API consulta (WORKER_HEALTH_PORT).
-  for port in 3000 5173 8082 "${WORKER_HEALTH_PORT:-3101}"; do
+  for port in "$API_PORT" 5173 8082 "${WORKER_HEALTH_PORT:-3101}"; do
     port_is_open "$port" &&
-      fail "El puerto $port ya está ocupado. Cierra la sesión local anterior de NotesIA."
+      fail "El puerto $port ya está ocupado. Cierra lo que lo use; si es el de la API, usa NOTESIA_API_PORT."
   done
   project_worker_is_running &&
     fail "Ya existe un worker local de NotesIA. Cierra la sesión anterior."
@@ -169,7 +182,7 @@ select_android_device() {
 }
 
 run_android() {
-  if ! wait_for_url "la API" "http://127.0.0.1:3000/v1/health"; then
+  if ! wait_for_url "la API" "http://127.0.0.1:${API_PORT}/v1/health"; then
     open_shell_after_exit "Android" 1
   fi
   if ! wait_for_url "Metro" "http://127.0.0.1:8082/status"; then
@@ -187,7 +200,7 @@ run_android() {
 
   export ANDROID_SERIAL="$device_serial"
   info "Dispositivo Android listo: $device_serial"
-  adb reverse tcp:3000 tcp:3000
+  adb reverse tcp:3000 "tcp:${API_PORT}"
   adb reverse tcp:8082 tcp:8082
 
   cd "$PROJECT_DIR/apps/mobile"
@@ -200,8 +213,8 @@ run_service() {
 
   case "$service" in
     api)
-      info "API: http://127.0.0.1:3000/v1"
-      run_and_hold "API" bun run dev:api
+      info "API: http://127.0.0.1:${API_PORT}/v1"
+      run_and_hold "API" env PORT="$API_PORT" bun run dev:api
       ;;
     worker)
       info "Worker de avisos, correo y procesos diferidos"
