@@ -27,8 +27,8 @@ const slides = [
   },
   {
     image: require("../../../assets/welcome/3.png"),
-    title: "Registra tu tiempo",
-    text: "Mide cuánto dedicas a cada tarea y revisa tu progreso semana a semana.",
+    title: "Sigue tu avance",
+    text: "Marca cuánto avanzaste en cada tarea y revisa tu progreso de la semana.",
   },
 ] as const;
 
