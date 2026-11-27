@@ -26,7 +26,6 @@ import {
   type PlanningActivity,
   remainingWorkMinutes,
   shiftLocalDate,
-  summarizePlan,
   validatePlanBlocks,
 } from "@notesia/domain";
 import type { Hono } from "hono";
@@ -76,14 +75,12 @@ function toPlan(row: Plan) {
       startsAt: block.startsAt.toISOString(),
       endsAt: block.endsAt.toISOString(),
     })),
-    unscheduled: row.unscheduled,
-    risk: row.risk,
     createdAt: row.createdAt.toISOString(),
     appliedAt: row.appliedAt?.toISOString() ?? null,
   });
 }
-function toSummary(row: Omit<Plan, "blocks" | "unscheduled" | "risk">) {
-  return planSchema.omit({ blocks: true, unscheduled: true, risk: true }).parse({
+function toSummary(row: Omit<Plan, "blocks">) {
+  return planSchema.omit({ blocks: true }).parse({
     ...row,
     createdAt: row.createdAt.toISOString(),
     appliedAt: row.appliedAt?.toISOString() ?? null,
@@ -240,7 +237,6 @@ export function registerPlanRoutes(app: Hono, dependencies: Dependencies) {
           endsAt: new Date(block.endsAt),
           isLocked: computed.lockedBlocks.includes(block),
         })),
-        ...computed.summary,
       });
       if (!saved) throw new Error("Draft was not persisted");
       return c.json(toPlan(saved), 201);
@@ -422,14 +418,6 @@ export function registerPlanRoutes(app: Hono, dependencies: Dependencies) {
         "El bloque no cabe en la disponibilidad o excede el trabajo.",
       );
     }
-    const summary = summarizePlan({
-      blocks,
-      freeSlots: free.slots,
-      activities: source.activities,
-      now: (dependencies.now?.() ?? new Date()).toISOString(),
-      minSessionMinutes: plan.minSessionMinutes,
-      maxSessionMinutes: plan.maxSessionMinutes,
-    });
     const saved = await dependencies.plans.changeBlock(
       session.user.id,
       id,
@@ -440,7 +428,6 @@ export function registerPlanRoutes(app: Hono, dependencies: Dependencies) {
         endsAt: new Date(parsed.data.endsAt),
         isLocked: parsed.data.isLocked,
       },
-      summary,
     );
     return saved ? c.json(toPlan(saved)) : error(409, "VERSION_CONFLICT", "El plan cambió.");
   });
@@ -465,34 +452,12 @@ export function registerPlanRoutes(app: Hono, dependencies: Dependencies) {
     const revision = await dependencies.plans.getRevision(session.user.id);
     if (revision !== plan.sourceRevision)
       return error(409, "VERSION_CONFLICT", "Los datos cambiaron. Genera otra vista previa.");
-    const source = await context(dependencies, session.user.id, plan.from, plan.through);
-    if (!source || source.tooManyActivities)
-      return error(409, "VERSION_CONFLICT", "Los datos cambiaron.");
-    const free = calculateAvailability(source.calendar);
-    const blocks = plan.blocks
-      .filter((block) => block.id !== blockId)
-      .map(
-        (block): PlannedBlock => ({
-          activityId: block.activityId,
-          startsAt: block.startsAt.toISOString(),
-          endsAt: block.endsAt.toISOString(),
-        }),
-      );
-    const summary = summarizePlan({
-      blocks,
-      freeSlots: free.slots,
-      activities: source.activities,
-      now: (dependencies.now?.() ?? new Date()).toISOString(),
-      minSessionMinutes: plan.minSessionMinutes,
-      maxSessionMinutes: plan.maxSessionMinutes,
-    });
     const saved = await dependencies.plans.changeBlock(
       session.user.id,
       id,
       blockId,
       parsed.data.version,
       null,
-      summary,
     );
     return saved ? c.json(toPlan(saved)) : error(409, "VERSION_CONFLICT", "El plan cambió.");
   });

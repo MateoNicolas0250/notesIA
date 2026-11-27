@@ -1118,15 +1118,6 @@ test("only an administrator can publish documents and each action is audited", a
     [exportPlanId, actorId],
   );
   await seed.query(
-    `INSERT INTO dominio.riesgos_actuales
-       (usuario_id, actividad_id, plan_id, revision_origen, version_algoritmo,
-        minutos_restantes, minutos_capacidad, minutos_margen, nivel, razones,
-        nivel_cambio_en, calculado_en)
-     VALUES ($1,$2,$3,1,'deterministic-v2',60,30,-30,'high',
-       ARRAY['insufficient_capacity'],now(),now())`,
-    [actorId, exportActivityId, exportPlanId],
-  );
-  await seed.query(
     `INSERT INTO dominio.solicitudes_eliminacion
        (usuario_id, politica_hash, solicitada_en, ejecutar_en)
      VALUES ($1,$2,now(),now() + interval '1 day')`,
@@ -1163,9 +1154,6 @@ test("only an administrator can publish documents and each action is audited", a
     "availabilityRules",
     "plans",
     "planBlocks",
-    "unscheduledWork",
-    "planRisks",
-    "currentRisks",
     "notifications",
     "pushDevices",
     "deletionRequest",
@@ -1202,9 +1190,7 @@ test("only an administrator can publish documents and each action is audited", a
     },
   ]);
   expect(exportBody.data.pushDevices).toMatchObject([{ id: exportDeviceId, platform: "android" }]);
-  expect(exportBody.data.currentRisks).toMatchObject([
-    { activityId: exportActivityId, planId: exportPlanId, level: "high" },
-  ]);
+  expect(exportBody.data.plans).toMatchObject([{ id: exportPlanId, status: "active" }]);
   expect(exportBody.data.deletionRequest).toMatchObject([
     { status: "pending", executeAt: expect.any(String) },
   ]);

@@ -142,7 +142,7 @@ flowchart LR
 | RF-PLN-01 | Generar una vista previa determinística para un horizonte máximo de 31 días. |
 | RF-PLN-02 | Dividir trabajo en bloques según límites de sesión y máximo diario. |
 | RF-PLN-03 | Restar horas ocupadas y respetar inicio mínimo, plazo y bloques bloqueados. |
-| RF-PLN-04 | Informar minutos no asignados y su causa. |
+| RF-PLN-04 | Calcular los minutos no asignados y su causa (`GET /v1/risk-assessments`). |
 | RF-PLN-05 | Permitir mover, bloquear o retirar bloques de un borrador y revalidarlo. |
 | RF-PLN-06 | Aplicar o rechazar el borrador con control optimista e historial. |
 | RF-PLN-07 | Recalcular automáticamente un plan de siete días tras el onboarding cuando cambian las fuentes o comienza otro día. |
@@ -316,8 +316,6 @@ erDiagram
     USUARIO ||--o{ PLAN : posee
     PLAN ||--o{ BLOQUE_PLAN : contiene
     ACTIVIDAD ||--o{ BLOQUE_PLAN : distribuye
-    PLAN ||--o{ TRABAJO_NO_ASIGNADO : reporta
-    ACTIVIDAD ||--o{ RIESGO : evalua
     USUARIO ||--o{ NOTIFICACION : recibe
     USUARIO ||--o{ CONSENTIMIENTO : decide
     USUARIO ||--o{ REPORTE : crea
@@ -380,9 +378,9 @@ flowchart TD
     REM --> ORD[Ordenar por plazo, prioridad, antigüedad e ID]
     ORD --> SPLIT[Dividir según sesión y máximo diario]
     SPLIT --> ALLOC[Asignar en huecos antes del plazo]
-    ALLOC --> UNS[Registrar trabajo no asignado]
+    ALLOC --> UNS[Calcular trabajo no asignado]
     ALLOC --> RISK[Calcular capacidad, margen y riesgo]
-    UNS --> OUT[Borrador, resumen y versión]
+    UNS --> OUT[Bloques, resumen y versión]
     RISK --> OUT
 ```
 
@@ -404,6 +402,8 @@ bajo  = capacidad suficiente con margen mayor
 
 Las causas estructuradas incluyen `deadline_passed`, `work_unscheduled`, `capacity_deficit` y `low_margin`.
 
+El resumen (trabajo no asignado y riesgo) no se guarda (desde la migración 0073). `GET /v1/risk-assessments` lo calcula al consultarlo y el worker lo calcula en memoria para el plan activo; en la misma transacción crea los avisos de riesgo alto, como mucho uno por tarea en cada periodo de enfriamiento.
+
 ### 11.3 Plan manual
 
 ```mermaid
@@ -418,8 +418,8 @@ sequenceDiagram
     M->>API: POST /v1/plans/preview
     API->>DB: Lee fuentes y revisión
     API->>P: computePlanning(...)
-    P-->>API: Bloques, no asignado y riesgo
-    API->>DB: Guarda plan draft
+    P-->>API: Bloques y resumen
+    API->>DB: Guarda plan draft y sus bloques
     API-->>M: Vista previa versionada
     E->>M: Mueve, bloquea o retira bloques
     M->>API: PATCH/DELETE bloque
@@ -451,7 +451,7 @@ Esta conducta está implementada en `apps/worker/src/auto-planner.ts`, pero cont
 | CU-07 | Estudiante | Configurar horario | Capacidad semanal. |
 | CU-08 | Estudiante | Registrar hora ocupada | Intervalo que el planificador descuenta. |
 | CU-09 | Estudiante | Generar y aplicar plan | Plan validado, activo y con historial. |
-| CU-11 | Estudiante | Consultar progreso/riesgo | Métricas, trabajo no asignado y alertas. |
+| CU-11 | Estudiante | Consultar progreso/riesgo | Métricas y alertas de riesgo. |
 | CU-12 | Estudiante | Usar asistente | Respuesta y acciones propuestas para revisión. |
 | CU-13 | Estudiante | Gestionar privacidad | Consentimiento, exportación y eliminación. |
 | CU-14 | Estudiante | Reportar un problema | Ticket visible para soporte. |
@@ -594,7 +594,7 @@ Las rutas de auth, admin, IA, consentimiento, exportación y eliminación tienen
 | Perfil | `perfiles_usuario`, `preferencias_usuario`, `preferencias_avisos` |
 | Trabajo | `actividades`, `subtareas` |
 | Horario | `eventos_calendario`, `reglas_disponibilidad` |
-| Planificación | `revisiones_planificacion`, `planes`, `bloques_plan`, `trabajo_no_asignado`, `riesgos_plan`, `riesgos_actuales`, `planificacion_automatica` |
+| Planificación | `revisiones_planificacion`, `planes`, `bloques_plan`, `planificacion_automatica` |
 | IA | `configuracion_ia`, `uso_ia`, `sesiones_asistente` |
 | Avisos | `bandeja_salida`, `notificaciones`, `dispositivos_push`, `envios_push`, `anuncios` |
 | Privacidad/soporte | `documentos_privacidad`, `consentimientos`, `solicitudes_eliminacion`, `reportes`, `historial_reportes` |
@@ -718,8 +718,8 @@ sequenceDiagram
 El worker también:
 
 - entrega correos de verificación y recuperación;
-- recalcula riesgo cada 15 minutos o tras cambios;
-- crea recordatorios de plazo, bloque y riesgo;
+- calcula el riesgo de cada plan activo cada 15 minutos, tras cambios y al vencer un enfriamiento, y crea sus alertas;
+- crea recordatorios de plazo y bloque;
 - ejecuta planificación automática;
 - procesa eliminaciones vencidas;
 - reconcilia reservas de IA abandonadas;

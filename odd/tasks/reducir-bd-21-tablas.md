@@ -1,6 +1,6 @@
 # Reducir la base de datos de 51 a 22 tablas
 Rama `feature/reducir-bd-21` · entrega `ask-on-risk`, todo se acumula en esta rama y pasa junto a `main` al final (L18) · pronóstico 11 000–16 000 líneas cambiadas · pruebas: `bun run test` y las de cada app.
-Estado: T0–T5 verificadas y guardadas (L15–L32); sigue T6.
+Estado: T0–T6 verificadas y guardadas (L15–L34); sigue T7. Suite completa en verde desde T6.
 
 ## Specs
 - **S1** Motivo: «Me acaban de decir que toca hacer más pequeña la bd»; «dicen que hay demasiadas tablas, que está muy grande la bd».
@@ -29,8 +29,8 @@ Cada tarea incluye migración (desde 0067), traspaso, pruebas, contratos y docum
 - [x] **T2** Racha y cursor · 47 · S6 · medio · delegada (contexto largo) · commit `5797022`
 - [x] **T3** Excepciones, ventanas y series · 44 · S4, S6, S8 · medio · delegada (contexto largo) · commit `a4a91ce`
 - [x] **T4** Historial y tiempo registrado · 42 · S4, S6, S8 · alto · delegada (contexto largo) · commit `c6d06e6`
-- [x] **T5** `configuracion_ia` y sugerencias · 38 · S3, S4, S6, S8 · alto · delegada (contexto largo)
-- [ ] **T6** Tres tablas de riesgo y trabajo sin asignar · 35 · S6 · alto
+- [x] **T5** `configuracion_ia` y sugerencias · 38 · S3, S4, S6, S8 · alto · delegada (contexto largo) · commit `1373809`
+- [x] **T6** Tres tablas de riesgo y trabajo sin asignar; resolver los 2 fallos previos (L16) · 35 · S4, S6, S8 · alto · delegada (contexto largo)
 - [ ] **T7** Cola push y bandeja de salida · 33 · S6 · alto
 - [ ] **T8** Historial de reportes en JSONB (sin UUID ni correos del personal hacia el estudiante) · 32 · S5 · medio
 - [ ] **T9** `correos_autenticacion` (`tipo` elige la clave de cifrado; sin DELETE) · 31 · S3 · medio
@@ -73,3 +73,5 @@ Orden obligatorio: T1 antes de T5 y T10; T2 antes de T4.
 - **L30** (2026-11-26) «recien a 42... que lento eh, pero bueno, sigue nomás». Se toma como la opción A recomendada de L29: la auditoría muestra el texto guardado en `detalle` («Ya no existe» si no hay texto). Para ir más rápido: agrupar las partes pequeñas (T8 y T9) y centrar cada verificación en datos, seguridad y comportamiento, sin repetir compilaciones ni la suite de la base salvo duda.
 - **L31** T5 (escritor, unos 18 min): `0072_unir_configuracion_ia.sql`; quedan 38 tablas; claves copiadas sin recifrar y descifradas con el cifrador real. Informa 175 correctas y solo los 2 fallos conocidos; datos 43/43. En `plans.integration.test.ts` quitó comprobaciones de las rutas de explicación retiradas (posteriores al punto del fallo conocido). La sesión principal quitó el hueco de la cuadrícula de «Uso» (`stat-card.tsx`) y repitió datos 43/43, lint, pruebas y build del panel. Para T13: `docs/AI_GATEWAY.md`, `BACKEND_READINESS.md`, `MVP_DELIVERY_PLAN.md`, `MODELO_ER.drawio`. Pendiente de vista en el panel: pestañas de IA, tarjetas de Uso, probar usos y texto de sugerencias en Auditoría. Verificación independiente en curso.
 - **L32** Verificador de T5 (unos 10 min): sin bloqueantes. Configuración, consumo, claves (descifradas) y flujos de IA iguales; 400 combinaciones migradas; 240 escrituras simultáneas correctas; sin claves expuestas. **Para T13:** sembrar un uso desactivado y sin precios (hoy la prueba no detecta perderlo); impedir con un disparador cambiar `clave`, `tipo` o `id` en `configuracion_ia` (`notesia_app` ahora puede convertir un uso en proveedor, o un proveedor sin usos en uso, y cambiar el `id` de uno en uso); anotar en la reversión que el código anterior deja sin texto la auditoría de sugerencias. Antes de producción: publicar API y panel juntos.
+- **L33** (2026-11-27) T6 (escritor, unas 3 h): `0073_quitar_tablas_de_riesgo.sql`; quedan 35 tablas. Los 2 fallos de L16 eran defectos de las pruebas (fechas fijas caducadas o anteriores al reloj real); corregidos. La sesión principal repitió datos 50/50, backend 181/0, móvil 35/35 y panel (5 archivos). 0073 añade la función `pedir_comprobacion_riesgo` y dos disparadores sobre preferencias: **T12 debe moverlos** al unir las preferencias. Diferencias de avisos informadas: además de la aceptada (sin adelanto dentro del enfriamiento; los siguientes cambian de hora), un aviso menos al terminar el horizonte de un plan manual y los borradores no avisan antes del cálculo del worker. Quitar un bloque con más de 500 tareas pendientes ya no responde 409. Antes de producción: aplicar con API y worker detenidos; tras revertir, el código anterior puede repetir un aviso. Para T13: `MODELO_ER.drawio` y `.docx`. Verificación independiente en curso.
+- **L34** Verificador de T6 (unos 21 min): sin bloqueantes. Simulación de 4,4 días: solo cambian reabrir y desarchivar (ya no se adelanta el aviso); migrando a mitad, salida idéntica; concurrencia sin interbloqueos ni duplicados; reversión igual a 0072; las pruebas reparadas no quedan más débiles. **A1 para T7:** falta una prueba de que un plan nuevo dentro del enfriamiento no vuelve a avisar.

@@ -206,10 +206,10 @@ test("a student can consent, plan, work, see risk and revoking AI blocks the app
     id: string;
     version: number;
     blocks: Array<{ activityId: string; startsAt: string; endsAt: string }>;
-    unscheduled: unknown[];
   };
   expect(draft.blocks).toHaveLength(2);
-  expect(draft.unscheduled).toEqual([]);
+  expect(draft).not.toHaveProperty("unscheduled");
+  expect(draft).not.toHaveProperty("risk");
   expect(draft.blocks.every((block) => block.activityId === activityId)).toBe(true);
   expect(
     draft.blocks.reduce(

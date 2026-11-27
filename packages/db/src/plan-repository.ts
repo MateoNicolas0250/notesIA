@@ -24,15 +24,6 @@ type PlanBlock = {
   endsAt: Date;
   isLocked: boolean;
 };
-type Unscheduled = { activityId: string; minutes: number; reason: string };
-type Risk = {
-  activityId: string;
-  remainingMinutes: number;
-  capacityMinutes: number;
-  marginMinutes: number;
-  level: string;
-  reasons: string[];
-};
 type Draft = {
   id: string;
   algorithmVersion: string;
@@ -44,8 +35,6 @@ type Draft = {
   maxSessionMinutes: number;
   maxDailyMinutes: number;
   blocks: PlanBlock[];
-  unscheduled: Unscheduled[];
-  risk: Risk[];
 };
 
 const headerColumns = `id, estado AS status, version, version_algoritmo AS "algorithmVersion",
@@ -63,29 +52,14 @@ async function load(client: Pool | PoolClient, userId: string, id: string) {
   );
   const header = plan.rows[0];
   if (!header) return null;
-  const [blocks, unscheduled, risk] = await Promise.all([
-    client.query<PlanBlock>(
-      `select id, actividad_id AS "activityId", inicia_en AS "startsAt",
-        termina_en AS "endsAt", bloqueado AS "isLocked"
-       from dominio.bloques_plan where usuario_id = $1 and plan_id = $2
-       order by inicia_en, id`,
-      [userId, id],
-    ),
-    client.query<Unscheduled>(
-      `select actividad_id AS "activityId", minutos AS minutes, razon AS reason
-       from dominio.trabajo_no_asignado where usuario_id = $1 and plan_id = $2
-       order by actividad_id`,
-      [userId, id],
-    ),
-    client.query<Risk>(
-      `select actividad_id AS "activityId", minutos_restantes AS "remainingMinutes",
-       minutos_capacidad AS "capacityMinutes", minutos_margen AS "marginMinutes",
-       nivel AS level, razones AS reasons from dominio.riesgos_plan
-       where usuario_id = $1 and plan_id = $2 order by actividad_id`,
-      [userId, id],
-    ),
-  ]);
-  return { ...header, blocks: blocks.rows, unscheduled: unscheduled.rows, risk: risk.rows };
+  const blocks = await client.query<PlanBlock>(
+    `select id, actividad_id AS "activityId", inicia_en AS "startsAt",
+      termina_en AS "endsAt", bloqueado AS "isLocked"
+     from dominio.bloques_plan where usuario_id = $1 and plan_id = $2
+     order by inicia_en, id`,
+    [userId, id],
+  );
+  return { ...header, blocks: blocks.rows };
 }
 
 export function createPlanRepository(pool: Pool) {
@@ -149,28 +123,6 @@ export function createPlanRepository(pool: Pool) {
               block.isLocked,
             ],
           );
-        for (const item of draft.unscheduled)
-          await client.query(
-            `insert into dominio.trabajo_no_asignado
-           (usuario_id, plan_id, actividad_id, minutos, razon) values ($1,$2,$3,$4,$5)`,
-            [userId, draft.id, item.activityId, item.minutes, item.reason],
-          );
-        for (const item of draft.risk)
-          await client.query(
-            `insert into dominio.riesgos_plan
-           (usuario_id, plan_id, actividad_id, minutos_restantes, minutos_capacidad,
-            minutos_margen, nivel, razones) values ($1,$2,$3,$4,$5,$6,$7,$8)`,
-            [
-              userId,
-              draft.id,
-              item.activityId,
-              item.remainingMinutes,
-              item.capacityMinutes,
-              item.marginMinutes,
-              item.level,
-              item.reasons,
-            ],
-          );
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK").catch(() => {});
@@ -186,7 +138,6 @@ export function createPlanRepository(pool: Pool) {
       blockId: string,
       version: number,
       changes: { startsAt: Date; endsAt: Date; isLocked: boolean } | null,
-      summary: { unscheduled: Unscheduled[]; risk: Risk[] },
     ) {
       const client = await pool.connect();
       try {
@@ -232,36 +183,6 @@ export function createPlanRepository(pool: Pool) {
           `update dominio.planes set version = version + 1 where usuario_id = $1 and id = $2`,
           [userId, planId],
         );
-        await client.query(
-          `delete from dominio.trabajo_no_asignado where usuario_id = $1 and plan_id = $2`,
-          [userId, planId],
-        );
-        await client.query(
-          `delete from dominio.riesgos_plan where usuario_id = $1 and plan_id = $2`,
-          [userId, planId],
-        );
-        for (const item of summary.unscheduled)
-          await client.query(
-            `insert into dominio.trabajo_no_asignado
-           (usuario_id, plan_id, actividad_id, minutos, razon) values ($1,$2,$3,$4,$5)`,
-            [userId, planId, item.activityId, item.minutes, item.reason],
-          );
-        for (const item of summary.risk)
-          await client.query(
-            `insert into dominio.riesgos_plan
-           (usuario_id, plan_id, actividad_id, minutos_restantes, minutos_capacidad,
-            minutos_margen, nivel, razones) values ($1,$2,$3,$4,$5,$6,$7,$8)`,
-            [
-              userId,
-              planId,
-              item.activityId,
-              item.remainingMinutes,
-              item.capacityMinutes,
-              item.marginMinutes,
-              item.level,
-              item.reasons,
-            ],
-          );
         await client.query("COMMIT");
         return this.get(userId, planId);
       } catch (error) {

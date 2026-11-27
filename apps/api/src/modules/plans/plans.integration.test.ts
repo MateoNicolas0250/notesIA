@@ -14,7 +14,9 @@ import {
   createPushDeviceRepository,
   createPushTokenCipher,
 } from "@notesia/db";
+import { shiftLocalDate } from "@notesia/domain";
 import { currentTraceContext } from "@notesia/observability";
+import { createRiskReassessment } from "../../../../worker/src/risk-reassessment";
 import { createApp } from "../../app";
 import { createAuth } from "../../auth/create-auth";
 
@@ -46,6 +48,28 @@ const pushCipher = createPushTokenCipher(
   Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"),
 );
 const pushDeliveries = createPushDeliveryRepository(pool, pushCipher);
+const assessor = createRiskReassessment(pool);
+/**
+ * Un lunes al menos dos semanas por delante. La base decide con su propio reloj si un envío
+ * push ya caducó, así que las fechas de la prueba no pueden quedar en el pasado.
+ */
+const monday = (() => {
+  let date = shiftLocalDate(new Date().toISOString().slice(0, 10), 14);
+  while (new Date(`${date}T00:00:00Z`).getUTCDay() !== 1) date = shiftLocalDate(date, 1);
+  return date;
+})();
+const day = (offset: number) => shiftLocalDate(monday, offset);
+const on = (offset: number, time: string) => `${day(offset)}T${time}:00.000Z`;
+/** Jueves anterior a la semana planificada: el «ahora» de la API y de los envíos push. */
+const apiNow = new Date(on(-11, "12:00"));
+const pushNow = new Date(on(-11, "15:00"));
+async function userIdOf(email: string) {
+  const found = await pool.query<{ id: string }>(
+    "SELECT id FROM autenticacion.usuarios WHERE correo = $1",
+    [email],
+  );
+  return found.rows[0]?.id ?? "";
+}
 const app = createApp(
   async () => {},
   auth.handler,
@@ -62,7 +86,7 @@ const app = createApp(
     availability,
     events,
     profiles,
-    now: () => new Date("2026-09-24T12:00:00.000Z"),
+    now: () => apiNow,
   },
   undefined,
   undefined,
@@ -153,7 +177,7 @@ test("each progress update reduces the planned work", async () => {
           description: null,
           priority: "medium",
           startAfterAt: null,
-          deadlineAt: "2026-10-07T17:00:00.000Z",
+          deadlineAt: on(2, "17:00"),
           estimatedMinutes: 120,
         }),
       })
@@ -168,11 +192,11 @@ test("each progress update reduces the planned work", async () => {
       })
     ).status,
   ).toBe(200);
-  const riskPath = "/v1/risk-assessments?from=2026-10-05&through=2026-10-08";
+  const riskPath = `/v1/risk-assessments?from=${day(0)}&through=${day(3)}`;
   expect((await app.request(riskPath)).status).toBe(401);
   expect(
     (
-      await app.request("/v1/risk-assessments?from=2026-10-05&through=2026-10-05", {
+      await app.request(`/v1/risk-assessments?from=${day(0)}&through=${day(0)}`, {
         headers: { cookie: cookieC },
       })
     ).status,
@@ -199,15 +223,15 @@ test("each progress update reduces the planned work", async () => {
     app.request("/v1/plans/preview", {
       method: "POST",
       headers: headers(cookieC),
-      body: JSON.stringify({ id: crypto.randomUUID(), from: "2026-10-05", through: "2026-10-08" }),
+      body: JSON.stringify({ id: crypto.randomUUID(), from: day(0), through: day(3) }),
     });
   const afterProgress = await preview();
   expect(afterProgress.status).toBe(201);
   const first = (await afterProgress.json()) as {
     blocks: Array<{ startsAt: string; endsAt: string }>;
-    risk: Array<{ remainingMinutes: number }>;
   };
-  expect(first.risk[0]?.remainingMinutes).toBe(60);
+  expect(first).not.toHaveProperty("risk");
+  expect(first).not.toHaveProperty("unscheduled");
   expect(
     first.blocks.reduce(
       (sum, block) => sum + (Date.parse(block.endsAt) - Date.parse(block.startsAt)) / 60000,
@@ -233,9 +257,8 @@ test("each progress update reduces the planned work", async () => {
     id: string;
     version: number;
     blocks: Array<{ id: string; startsAt: string; endsAt: string }>;
-    risk: Array<{ remainingMinutes: number }>;
   };
-  expect(second.risk[0]?.remainingMinutes).toBe(30);
+  expect(second).not.toHaveProperty("risk");
   expect(
     second.blocks.reduce(
       (sum, block) => sum + (Date.parse(block.endsAt) - Date.parse(block.startsAt)) / 60000,
@@ -272,16 +295,16 @@ test("each progress update reduces the planned work", async () => {
   };
   expect(freshStatus.isStale).toBe(false);
   expect(freshStatus.sourceRevision).toBe(freshStatus.currentSourceRevision);
-  const shorterRisk = await app.request("/v1/risk-assessments?from=2026-10-05&through=2026-10-07", {
+  const shorterRisk = await app.request(`/v1/risk-assessments?from=${day(0)}&through=${day(2)}`, {
     headers: { cookie: cookieC },
   });
   expect(shorterRisk.status).toBe(200);
   expect(await outbox.processOne()).toEqual({ kind: "delivered" });
-  await pool.query("UPDATE dominio.riesgos_plan SET nivel = 'high' WHERE plan_id = $1", [
-    second.id,
-  ]);
-  const firstAlertAt = new Date("2026-10-05T14:50:00.000Z");
-  await Promise.all([scheduler.processDue(firstAlertAt), scheduler.processDue(firstAlertAt)]);
+  const userC = await userIdOf(emailC);
+  const assess = (offset: number, time: string) =>
+    assessor.processOne(new Date(on(offset, time)), userC);
+  // A las 16:45 del lunes quedan 15 minutos de estudio para los 30 pendientes: riesgo alto.
+  await Promise.all([assess(0, "16:45"), assess(0, "16:45")]);
   const riskAlerts = async () => {
     const response = await app.request("/v1/notifications", { headers: { cookie: cookieC } });
     return ((await response.json()) as { items: Array<{ type: string }> }).items.filter(
@@ -289,9 +312,9 @@ test("each progress update reduces the planned work", async () => {
     );
   };
   expect(await riskAlerts()).toHaveLength(1);
-  await scheduler.processDue(new Date("2026-10-05T14:51:00.000Z"));
+  await assess(0, "17:00");
   expect(await riskAlerts()).toHaveLength(1);
-  await scheduler.processDue(new Date("2026-10-06T14:51:00.000Z"));
+  await assess(1, "16:46");
   expect(await riskAlerts()).toHaveLength(2);
   expect(
     (
@@ -308,7 +331,12 @@ test("each progress update reduces the planned work", async () => {
   const stalePlan = await app.request("/v1/plans/active", { headers: { cookie: cookieC } });
   expect(stalePlan.headers.get("cache-control")).toBe("no-store");
   expect(await stalePlan.json()).toMatchObject({ isStale: true });
-  await scheduler.processDue(new Date("2026-10-07T14:52:00.000Z"));
+  // El plan quedó viejo; al volver a comprobarlo sigue en riesgo, dentro del enfriamiento.
+  expect(await assess(2, "14:52")).toMatchObject({
+    kind: "assessed",
+    alerts: 0,
+    risk: [{ activityId, remainingMinutes: 12, level: "high" }],
+  });
   expect(await riskAlerts()).toHaveLength(2);
   const deleted = await app.request(`/v1/activities/${activityId}`, {
     method: "DELETE",
@@ -317,7 +345,8 @@ test("each progress update reduces the planned work", async () => {
   });
   expect(deleted.status).toBe(204);
   expect(await (await risk()).json()).toMatchObject({ risk: [], unscheduled: [] });
-  await scheduler.processDue(new Date("2026-10-07T14:53:00.000Z"));
+  await assess(2, "14:53");
+  await scheduler.processDue(new Date(on(2, "14:53")));
   // Al borrar la tarea se quitan sus avisos y no se crean nuevos.
   expect(await riskAlerts()).toHaveLength(0);
 });
@@ -325,8 +354,8 @@ test("each progress update reduces the planned work", async () => {
 test("preview, edit, apply and history require owner and fresh source revision", async () => {
   const input = {
     id: crypto.randomUUID(),
-    from: "2026-10-05",
-    through: "2026-10-07",
+    from: day(0),
+    through: day(2),
   };
   expect(
     (
@@ -415,7 +444,7 @@ test("preview, edit, apply and history require owner and fresh source revision",
     description: null,
     priority: "high",
     startAfterAt: null,
-    deadlineAt: "2026-10-05T16:00:00.000Z",
+    deadlineAt: on(0, "16:00"),
     estimatedMinutes: 60,
   };
   expect(
@@ -427,7 +456,7 @@ test("preview, edit, apply and history require owner and fresh source revision",
       })
     ).status,
   ).toBe(201);
-  const otherRisk = await app.request("/v1/risk-assessments?from=2026-10-05&through=2026-10-07", {
+  const otherRisk = await app.request(`/v1/risk-assessments?from=${day(0)}&through=${day(2)}`, {
     headers: { cookie: cookieB },
   });
   expect(otherRisk.status).toBe(200);
@@ -448,14 +477,11 @@ test("preview, edit, apply and history require owner and fresh source revision",
       endsAt: string;
       isLocked: boolean;
     }>;
-    unscheduled: unknown[];
-    risk: Array<{ level: string }>;
   };
   expect(draft).toMatchObject({
     id: input.id,
     algorithmVersion: "deterministic-v3",
     version: 1,
-    unscheduled: [],
     minSessionMinutes: 25,
     maxSessionMinutes: 90,
     maxDailyMinutes: 240,
@@ -463,11 +489,12 @@ test("preview, edit, apply and history require owner and fresh source revision",
   expect(draft.blocks).toHaveLength(1);
   expect(draft.blocks[0]).toMatchObject({
     activityId,
-    startsAt: "2026-10-05T14:00:00.000Z",
-    endsAt: "2026-10-05T15:00:00.000Z",
+    startsAt: on(0, "14:00"),
+    endsAt: on(0, "15:00"),
     isLocked: false,
   });
-  expect(draft.risk).toHaveLength(1);
+  expect(draft).not.toHaveProperty("risk");
+  expect(draft).not.toHaveProperty("unscheduled");
   const blockId = draft.blocks[0]?.id ?? "";
   expect(
     (await app.request(`/v1/plans/${input.id}`, { headers: { cookie: cookieB } })).status,
@@ -485,8 +512,8 @@ test("preview, edit, apply and history require owner and fresh source revision",
     method: "PATCH",
     headers: headers(cookieA),
     body: JSON.stringify({
-      startsAt: "2026-10-05T15:00:00.000Z",
-      endsAt: "2026-10-05T16:00:00.000Z",
+      startsAt: on(0, "15:00"),
+      endsAt: on(0, "16:00"),
       isLocked: true,
       version: 1,
     }),
@@ -494,7 +521,7 @@ test("preview, edit, apply and history require owner and fresh source revision",
   expect(moved.status).toBe(200);
   expect(await moved.json()).toMatchObject({
     version: 2,
-    blocks: [{ isLocked: true, startsAt: "2026-10-05T15:00:00.000Z" }],
+    blocks: [{ isLocked: true, startsAt: on(0, "15:00") }],
   });
   expect(
     (
@@ -544,7 +571,7 @@ test("preview, edit, apply and history require owner and fresh source revision",
   });
   expect(next.status).toBe(201);
   expect(await next.json()).toMatchObject({
-    blocks: [{ activityId, isLocked: true, startsAt: "2026-10-05T15:00:00.000Z" }],
+    blocks: [{ activityId, isLocked: true, startsAt: on(0, "15:00") }],
   });
   expect(
     (
@@ -610,11 +637,10 @@ test("preview, edit, apply and history require owner and fresh source revision",
   expect((await remove(cookieA, 1)).status).toBe(409);
   const removed = await remove(cookieA, 2);
   expect(removed.status).toBe(200);
-  expect(await removed.json()).toMatchObject({
-    version: 3,
-    blocks: [],
-    unscheduled: [{ activityId, minutes: 60 }],
-  });
+  const removedPlan = await removed.json();
+  expect(removedPlan).toMatchObject({ version: 3, blocks: [] });
+  expect(removedPlan).not.toHaveProperty("unscheduled");
+  expect(removedPlan).not.toHaveProperty("risk");
   expect(
     await (
       await app.request(`/v1/plans/${removableId}`, {
@@ -656,10 +682,10 @@ test("preview, edit, apply and history require owner and fresh source revision",
     if (context) pushContexts.push(context);
     return "sent" as const;
   };
-  expect(await pushDeliveries.processOne(sendPush, new Date("2026-09-24T15:00:00.000Z"))).toEqual({
+  expect(await pushDeliveries.processOne(sendPush, pushNow)).toEqual({
     kind: "sent",
   });
-  expect(await pushDeliveries.processOne(sendPush, new Date("2026-09-24T15:00:00.000Z"))).toEqual({
+  expect(await pushDeliveries.processOne(sendPush, pushNow)).toEqual({
     kind: "sent",
   });
   expect(sentPush).toEqual([pushToken, pushToken]);
@@ -752,8 +778,8 @@ test("preview, edit, apply and history require owner and fresh source revision",
       })
     ).json(),
   ).toMatchObject({ version: 1, deadlineLeadMinutes: 1440 });
-  expect(await scheduler.processDue(new Date("2026-10-05T14:50:00.000Z"))).toBe(2);
-  expect(await scheduler.processDue(new Date("2026-10-05T14:50:00.000Z"))).toBe(0);
+  expect(await scheduler.processDue(new Date(on(0, "14:50")))).toBe(2);
+  expect(await scheduler.processDue(new Date(on(0, "14:50")))).toBe(0);
   const reminders = (await (
     await app.request("/v1/notifications", {
       headers: { cookie: cookieA },
@@ -763,11 +789,15 @@ test("preview, edit, apply and history require owner and fresh source revision",
     { activityId },
     { activityId },
   ]);
-  await pool.query("UPDATE dominio.riesgos_plan SET nivel = 'high' WHERE plan_id = $1", [
-    nextInput.id,
-  ]);
-  expect(await scheduler.processDue(new Date("2026-10-05T14:50:00.000Z"))).toBe(1);
-  expect(await scheduler.processDue(new Date("2026-10-05T14:50:00.000Z"))).toBe(0);
+  const userA = await userIdOf(emailA);
+  // Pasado el plazo del lunes, la tarea sigue pendiente: riesgo alto.
+  const overdueAt = new Date(on(0, "16:05"));
+  expect(await assessor.processOne(overdueAt, userA)).toMatchObject({
+    kind: "assessed",
+    alerts: 1,
+  });
+  expect(await assessor.processOne(overdueAt, userA)).toEqual({ kind: "empty" });
+  expect(await scheduler.processDue(new Date(on(0, "14:50")))).toBe(0);
   const riskNotices = (await (
     await app.request("/v1/notifications", {
       headers: { cookie: cookieA },
@@ -821,16 +851,13 @@ test("preview, edit, apply and history require owner and fresh source revision",
     await pushDeliveries.processOne(async () => {
       calledWhileDisabled = true;
       return "sent";
-    }, new Date("2026-09-24T15:00:00.000Z")),
+    }, pushNow),
   ).toEqual({ kind: "suppressed" });
   expect(calledWhileDisabled).toBe(false);
   expect((await changeChannel(true, true, 2)).status).toBe(200);
-  expect(
-    await pushDeliveries.processOne(
-      async () => "unregistered",
-      new Date("2026-09-24T15:00:00.000Z"),
-    ),
-  ).toEqual({ kind: "invalidated" });
+  expect(await pushDeliveries.processOne(async () => "unregistered", pushNow)).toEqual({
+    kind: "invalidated",
+  });
   expect(
     await (
       await app.request("/v1/me/push-devices", {
@@ -860,7 +887,7 @@ test("preview, edit, apply and history require owner and fresh source revision",
           description: null,
           priority: "high",
           startAfterAt: null,
-          deadlineAt: "2026-10-05T16:00:00.000Z",
+          deadlineAt: on(0, "16:00"),
           estimatedMinutes: 60,
           version: 1,
         }),

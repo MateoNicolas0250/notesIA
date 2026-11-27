@@ -68,6 +68,7 @@ export {
 } from "./notification-repository";
 export {
   createNotificationSchedulerRepository,
+  insertRiskAlerts,
   isQuietAt,
   type NotificationSchedulerRepository,
 } from "./notification-scheduler-repository";

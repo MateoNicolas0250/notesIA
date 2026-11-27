@@ -5,6 +5,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Client, Pool } from "pg";
 import { createApp } from "../../../apps/api/src/app";
+import { createRiskReassessment } from "../../../apps/worker/src/risk-reassessment";
 import { calendarEventUpdateSchema } from "../../contracts/src/index";
 import { calculateAvailability } from "../../domain/src/availability";
 import { remainingWorkMinutes } from "../../domain/src/planning";
@@ -13,6 +14,9 @@ import { createActivityRepository } from "../src/activity-repository";
 import { createAdminRepository } from "../src/admin-repository";
 import { createAiRepository } from "../src/ai-repository";
 import { createCalendarEventRepository } from "../src/calendar-event-repository";
+import { createNotificationPreferenceRepository } from "../src/notification-preference-repository";
+import { createNotificationSchedulerRepository } from "../src/notification-scheduler-repository";
+import { createPreferenceRepository } from "../src/preference-repository";
 import { createProfileRepository } from "../src/profile-repository";
 import {
   AI_API_KEYS,
@@ -34,6 +38,12 @@ const DROP_STREAK = "0069_quitar_racha.sql";
 const DROP_EXTRAS = "0070_quitar_dias_diferentes_y_series.sql";
 const DROP_HISTORY = "0071_quitar_historial_y_tiempo.sql";
 const UNIFY_AI = "0072_unir_configuracion_ia.sql";
+const DROP_RISK = "0073_quitar_tablas_de_riesgo.sql";
+const RISK_TABLES = [
+  "dominio.riesgos_actuales",
+  "dominio.riesgos_plan",
+  "dominio.trabajo_no_asignado",
+];
 const OLD_AI_TABLES = [
   "dominio.proveedores_ia",
   "dominio.rutas_ia",
@@ -198,12 +208,14 @@ const rollbackSql = (migration: string) =>
 
 /**
  * Abre una segunda sesión sobre la base temporal, deja `write` sin confirmar, lanza la
- * migración hasta `through`, espera a que se detenga y confirma. Devuelve cómo terminó.
+ * migración hasta `through`, espera a que se detenga, ejecuta `whileWaiting` en esa misma
+ * transacción y confirma. Devuelve cómo terminó la migración.
  */
 async function migrateDuringWrite(
   db: Client,
   through: string,
   write: (writer: Client) => Promise<unknown>,
+  whileWaiting?: (writer: Client) => Promise<unknown>,
 ) {
   const session = await db.query<{ database: string; pid: number }>(
     "select current_database() as database, pg_backend_pid() as pid",
@@ -220,6 +232,7 @@ async function migrateDuringWrite(
       (error: Error) => error.message,
     );
     await waitUntilBlocked(writer, pid);
+    await whileWaiting?.(writer);
     await writer.query("COMMIT");
     return await outcome;
   } finally {
@@ -1833,3 +1846,388 @@ function seededSuggestions() {
   expect(texts).toHaveLength(50);
   return texts as string[];
 }
+
+const DRAFT_PLAN = "b7000000-0000-4000-8000-0000000000f1";
+
+test(
+  "0073 espera a quien esté guardando un borrador y ninguno queda en bloqueo mutuo",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, UNIFY_AI);
+      const values = [SEEDED_USER, DRAFT_PLAN, SEEDED_ACTIVITY];
+      // El orden en que guardaba el código anterior: el plan, sus bloques y después lo retirado.
+      const outcome = await migrateDuringWrite(
+        db,
+        DROP_RISK,
+        async (writer) => {
+          await writer.query(
+            `insert into dominio.planes
+               (id, usuario_id, estado, version_algoritmo, revision_origen, fecha_desde,
+                fecha_hasta, sesion_minima, sesion_maxima, maximo_diario)
+             values ($2, $1, 'draft', 'synthetic-2', 9, '2026-01-12', '2026-01-19', 25, 90, 240)`,
+            values.slice(0, 2),
+          );
+          await writer.query(
+            `insert into dominio.bloques_plan
+               (id, usuario_id, plan_id, actividad_id, inicia_en, termina_en)
+             values (gen_random_uuid(), $1, $2, $3, '2026-01-13T10:00:00Z',
+               '2026-01-13T11:00:00Z')`,
+            values,
+          );
+        },
+        async (writer) => {
+          await writer.query(
+            `insert into dominio.trabajo_no_asignado
+               (usuario_id, plan_id, actividad_id, minutos, razon)
+             values ($1, $2, $3, 30, 'insufficient_capacity')`,
+            values,
+          );
+          await writer.query(
+            `insert into dominio.riesgos_plan
+               (usuario_id, plan_id, actividad_id, minutos_restantes, minutos_capacidad,
+                minutos_margen, nivel, razones)
+             values ($1, $2, $3, 30, 0, -30, 'high', '{capacity_deficit}')`,
+            values,
+          );
+        },
+      );
+      expect(outcome).toBe("migrated");
+      const kept = await db.query(
+        `select count(*)::int as blocks from dominio.bloques_plan where plan_id = $1`,
+        [DRAFT_PLAN],
+      );
+      expect(kept.rows[0]).toEqual({ blocks: 1 });
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0073 espera al worker anterior que esté guardando el riesgo de un plan",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, UNIFY_AI);
+      const outcome = await migrateDuringWrite(
+        db,
+        DROP_RISK,
+        (writer) =>
+          writer.query("select 1 from dominio.planes where id = $1 for update", [SEEDED_PLAN]),
+        async (writer) => {
+          await writer.query(
+            `insert into dominio.riesgos_actuales
+               (usuario_id, actividad_id, plan_id, revision_origen, version_algoritmo,
+                minutos_restantes, minutos_capacidad, minutos_margen, nivel, razones,
+                nivel_cambio_en, calculado_en)
+             values ($1, $2, $3, 2, 'synthetic-2', 30, 0, -30, 'high', '{capacity_deficit}',
+               now(), now())`,
+            [SEEDED_USER, SEEDED_ACTIVITY, SEEDED_PLAN],
+          );
+          await writer.query(
+            "update dominio.planes set riesgo_comprobar_en = now() where id = $1",
+            [SEEDED_PLAN],
+          );
+        },
+      );
+      expect(outcome).toBe("migrated");
+    }),
+  TIMEOUT_MS,
+);
+
+/** Un lunes dentro de al menos dos semanas, para planes cuyo horizonte no ha terminado. */
+function upcomingMonday() {
+  let day = shiftLocalDate(new Date().toISOString().slice(0, 10), 14);
+  while (new Date(`${day}T00:00:00Z`).getUTCDay() !== 1) day = shiftLocalDate(day, 1);
+  return day;
+}
+
+/**
+ * Estudiante tal como lo dejaba el código de 0072: tareas con una hora de estudio el lunes, un
+ * plan activo comprobado y el riesgo actual de cada tarea abierta con plazo, todas en alto.
+ */
+async function seedStudentAtRisk(db: Client, monday: string, tasks: Record<string, string>) {
+  const userId = crypto.randomUUID();
+  const planId = crypto.randomUUID();
+  await db.query(
+    `insert into autenticacion.usuarios (id, nombre, correo, correo_verificado)
+     values ($1, 'Riesgo sintético', $2, true)`,
+    [userId, `risk-${userId}@example.test`],
+  );
+  await db.query(
+    "update dominio.perfiles_usuario set zona_horaria = 'Etc/UTC' where usuario_id = $1",
+    [userId],
+  );
+  await db.query(
+    `insert into dominio.reglas_disponibilidad
+       (id, usuario_id, dia_semana, minuto_inicio, minuto_fin)
+     values (gen_random_uuid(), $1, 1, 540, 600)`,
+    [userId],
+  );
+  const ids: Record<string, string> = {};
+  for (const [name, state] of Object.entries(tasks)) {
+    ids[name] = crypto.randomUUID();
+    await db.query(
+      `insert into dominio.actividades
+         (id, usuario_id, tipo, titulo, estado, prioridad, fecha_limite, minutos_estimados,
+          porcentaje_progreso, completado_en)
+       values ($1, $2, 'academic_task', $3, $4, 'high', $5, 120, $6, $7)`,
+      [
+        ids[name],
+        userId,
+        name,
+        state,
+        `${monday}T12:00:00Z`,
+        state === "completed" ? 100 : 0,
+        state === "completed" ? `${monday}T07:00:00Z` : null,
+      ],
+    );
+  }
+  await db.query(
+    `insert into dominio.planes
+       (id, usuario_id, estado, version_algoritmo, revision_origen, fecha_desde, fecha_hasta,
+        sesion_minima, sesion_maxima, maximo_diario, riesgo_revision_comprobada,
+        riesgo_comprobar_en)
+     select $1, $2, 'active', 'deterministic-v3', revision, $3, $4, 25, 90, 240, revision, $5
+     from dominio.revisiones_planificacion where usuario_id = $2`,
+    [planId, userId, monday, shiftLocalDate(monday, 1), `${monday}T07:59:00Z`],
+  );
+  await db.query(
+    `insert into dominio.riesgos_actuales
+       (usuario_id, actividad_id, plan_id, revision_origen, version_algoritmo,
+        minutos_restantes, minutos_capacidad, minutos_margen, nivel, razones, nivel_cambio_en,
+        calculado_en)
+     select p.usuario_id, a.id, p.id, p.revision_origen, 'deterministic-v3', 120, 60, -60,
+       'high', '{capacity_deficit}', $2, $2
+     from dominio.planes p
+     join dominio.actividades a on a.usuario_id = p.usuario_id and a.estado <> 'completed'
+     where p.id = $1`,
+    [planId, `${monday}T01:00:00Z`],
+  );
+  const notify = (name: string, createdAt: string) =>
+    db.query(
+      `insert into dominio.notificaciones
+         (id, usuario_id, tipo, plan_id, actividad_id, creada_en)
+       values (gen_random_uuid(), $1, 'risk_alert', $2, $3, $4)`,
+      [userId, planId, ids[name], createdAt],
+    );
+  return { userId, ids, notify };
+}
+
+test(
+  "tras 0073 el worker no repite los avisos recientes y no pierde los riesgos pendientes",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, UNIFY_AI);
+      const monday = upcomingMonday();
+      const now = new Date(`${monday}T08:00:00Z`);
+      const student = await seedStudentAtRisk(db, monday, {
+        recienAvisada: "backlog",
+        sinAvisar: "backlog",
+        enfriamientoVencido: "backlog",
+        completada: "completed",
+      });
+      await student.notify("recienAvisada", `${monday}T07:00:00Z`);
+      await student.notify("enfriamientoVencido", `${shiftLocalDate(monday, -1)}T08:00:00Z`);
+      await student.notify("completada", `${shiftLocalDate(monday, -3)}T08:00:00Z`);
+      const muted = await seedStudentAtRisk(db, monday, { silenciada: "backlog" });
+      await db.query(
+        `update dominio.preferencias_usuario set notificaciones_habilitadas = false
+         where usuario_id = $1`,
+        [muted.userId],
+      );
+      await migrate(db, DROP_RISK);
+      await withApplicationPool(db, async (pool) => {
+        const assessor = createRiskReassessment(pool);
+        const scheduler = createNotificationSchedulerRepository(pool);
+        const run = async (userId: string) => [
+          (await assessor.processOne(now, userId)).kind,
+          (await assessor.processOne(now, userId)).kind,
+        ];
+        expect(await run(student.userId)).toEqual(["assessed", "empty"]);
+        expect(await run(muted.userId)).toEqual(["assessed", "empty"]);
+        await scheduler.processDue(now);
+        const created = await pool.query<{ title: string; alerts: number }>(
+          `select a.titulo as title, count(*)::int as alerts
+           from dominio.notificaciones n
+           join dominio.actividades a on a.usuario_id = n.usuario_id and a.id = n.actividad_id
+           where n.tipo = 'risk_alert' and n.creada_en = $1 and n.usuario_id = any($2)
+           group by 1 order by 1`,
+          [now, [student.userId, muted.userId]],
+        );
+        expect(created.rows).toEqual([
+          { title: "enfriamientoVencido", alerts: 1 },
+          { title: "sinAvisar", alerts: 1 },
+        ]);
+      });
+    }),
+  TIMEOUT_MS,
+);
+
+/** Cuándo toca volver a comprobar el riesgo de cada plan. */
+async function riskChecks(db: Client) {
+  const result = await db.query<{ id: string; checkAt: string | null }>(
+    `select id, riesgo_comprobar_en::text as "checkAt" from dominio.planes order by id`,
+  );
+  return Object.fromEntries(result.rows.map((row) => [row.id, row.checkAt]));
+}
+
+test(
+  "tras 0073 solo activar los avisos o acortar su enfriamiento adelanta la comprobación",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db);
+      const original = await riskChecks(db);
+      const pending = { ...original, [SEEDED_PLAN]: null };
+      const restore = () =>
+        db.query("update dominio.planes set riesgo_comprobar_en = $2 where id = $1", [
+          SEEDED_PLAN,
+          original[SEEDED_PLAN],
+        ]);
+      expect(original[SEEDED_PLAN]).not.toBeNull();
+      await withApplicationPool(db, async (pool) => {
+        const preferences = createPreferenceRepository(pool);
+        const notices = createNotificationPreferenceRepository(pool);
+        const save = async (changes: { enabled: boolean; quietStart: number }) => {
+          const row = await preferences.get(SEEDED_USER);
+          if (!row) throw new Error("Missing preferences");
+          const saved = await preferences.update(SEEDED_USER, {
+            minSessionMinutes: row.minSessionMinutes,
+            maxSessionMinutes: row.maxSessionMinutes,
+            maxDailyMinutes: row.maxDailyMinutes,
+            notificationsEnabled: changes.enabled,
+            quietStartMinute: changes.quietStart,
+            quietEndMinute: row.quietEndMinute,
+            version: row.version,
+          });
+          if (!saved) throw new Error("Preferences were not saved");
+          return riskChecks(db);
+        };
+        const cooldown = async (minutes: number) => {
+          const row = await notices.get(SEEDED_USER);
+          if (!row) throw new Error("Missing notification preferences");
+          const saved = await notices.update(SEEDED_USER, {
+            deadlineLeadMinutes: row.deadlineLeadMinutes,
+            blockLeadMinutes: row.blockLeadMinutes,
+            riskCooldownMinutes: minutes,
+            version: row.version,
+          });
+          if (!saved) throw new Error("Notification preferences were not saved");
+          return riskChecks(db);
+        };
+        // La semilla deja los avisos apagados y 360 minutos de enfriamiento.
+        expect(await save({ enabled: false, quietStart: 60 })).toEqual(original);
+        expect(await cooldown(720)).toEqual(original);
+        expect(await save({ enabled: true, quietStart: 60 })).toEqual(pending);
+        await restore();
+        expect(await save({ enabled: true, quietStart: 90 })).toEqual(original);
+        expect(await save({ enabled: false, quietStart: 90 })).toEqual(original);
+        expect(await cooldown(60)).toEqual(pending);
+      });
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "guardar límites y activar avisos mientras se aplica un plan no produce un bloqueo mutuo",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db);
+      await withApplicationPool(db, async (pool) => {
+        const preferences = createPreferenceRepository(pool);
+        const row = await preferences.get(SEEDED_USER);
+        if (!row) throw new Error("Missing preferences");
+        const applying = await pool.connect();
+        let saving: Promise<string> | undefined;
+        try {
+          await applying.query("begin");
+          // Aplicar un plan toma primero la revisión y después el plan activo.
+          await applying.query(
+            "select 1 from dominio.revisiones_planificacion where usuario_id = $1 for update",
+            [SEEDED_USER],
+          );
+          saving = preferences
+            .update(SEEDED_USER, {
+              minSessionMinutes: row.minSessionMinutes + 5,
+              maxSessionMinutes: row.maxSessionMinutes,
+              maxDailyMinutes: row.maxDailyMinutes,
+              notificationsEnabled: true,
+              quietStartMinute: row.quietStartMinute,
+              quietEndMinute: row.quietEndMinute,
+              version: row.version,
+            })
+            .then(
+              () => "saved",
+              (error: Error) => String(error.cause ?? error),
+            );
+          for (let attempt = 0; ; attempt++) {
+            const waiting = await db.query(
+              `select 1 from pg_stat_activity
+               where datname = current_database() and wait_event_type = 'Lock'`,
+            );
+            if (waiting.rowCount) break;
+            if (attempt === 500) throw new Error("The update never waited for a lock");
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+          await applying.query("update dominio.planes set version = version + 1 where id = $1", [
+            SEEDED_PLAN,
+          ]);
+          await applying.query("commit");
+        } finally {
+          await applying.query("rollback");
+          applying.release();
+        }
+        expect(await saving).toBe("saved");
+        expect((await riskChecks(db))[SEEDED_PLAN]).toBeNull();
+      });
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0073 retira tres tablas, solo añade la petición de comprobación y quedan 35 tablas",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, UNIFY_AI);
+      const routines = await databaseRoutines(db);
+      await migrate(db, DROP_RISK);
+      const after = await databaseRoutines(db);
+      expect(routines.filter((name) => !after.includes(name))).toEqual([]);
+      expect(after.filter((name) => !routines.includes(name))).toEqual([
+        "function dominio.pedir_comprobacion_riesgo()",
+        "trigger preferencias_avisos_comprobacion_riesgo on dominio.preferencias_avisos",
+        "trigger preferencias_usuario_comprobacion_riesgo on dominio.preferencias_usuario",
+      ]);
+      expect((await columnsByTable(db)).size).toBe(35);
+    }),
+  TIMEOUT_MS,
+);
+
+/** Todo lo que debe recuperar la reversión de 0073. */
+async function riskSchemaState(db: Client) {
+  const tables = [];
+  for (const table of [...RISK_TABLES, "dominio.planes", "dominio.preferencias_usuario"])
+    tables.push(await tableStructure(db, table));
+  const triggers = await db.query(
+    `select pg_get_triggerdef(oid) as definition from pg_trigger
+     where not tgisinternal order by 1`,
+  );
+  return { tables, triggers: triggers.rows, routines: await databaseRoutines(db) };
+}
+
+test(
+  "la reversión de 0073 recupera las tres tablas vacías con todo lo suyo y quita lo añadido",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, UNIFY_AI);
+      const original = await riskSchemaState(db);
+      await migrate(db, DROP_RISK);
+      const checks = await riskChecks(db);
+      await db.query(rollbackSql(DROP_RISK));
+      expect(await riskSchemaState(db)).toEqual(original);
+      expect((await readAppliedMigrations(db)).has(DROP_RISK)).toBe(false);
+      expect(await riskChecks(db)).toEqual(checks);
+      for (const table of RISK_TABLES) {
+        const rows = await db.query(`select 1 from ${quote(table)}`);
+        expect(rows.rowCount).toBe(0);
+      }
+    }),
+  TIMEOUT_MS,
+);

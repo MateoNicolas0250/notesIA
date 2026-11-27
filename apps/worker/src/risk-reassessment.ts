@@ -5,6 +5,7 @@ import {
   createPlanRepository,
   createPreferenceRepository,
   createProfileRepository,
+  insertRiskAlerts,
 } from "@notesia/db";
 import { computePlanning, localDayBounds, remainingWorkMinutes } from "@notesia/domain";
 import type { Pool } from "pg";
@@ -22,6 +23,13 @@ type LockedPlan = {
   maxDailyMinutes: number;
 };
 
+/** Cada cuánto se vuelve a evaluar un plan aunque nada cambie. */
+const RECHECK_MINUTES = 15;
+
+/**
+ * Evalúa en memoria el riesgo de un plan activo y, en la misma transacción, crea los avisos
+ * `risk_alert` y anota la comprobación. El riesgo no se guarda.
+ */
 export function createRiskReassessment(pool: Pool) {
   const activities = createActivityRepository(pool);
   const availability = createAvailabilityRepository(pool);
@@ -31,22 +39,33 @@ export function createRiskReassessment(pool: Pool) {
   const profiles = createProfileRepository(pool);
 
   return {
-    async processOne(now: Date = new Date()) {
+    /** `onlyUserId` limita la búsqueda a un estudiante (para pruebas). */
+    async processOne(now: Date = new Date(), onlyUserId: string | null = null) {
       const candidates = await pool.query<Candidate>(
         `SELECT p.usuario_id AS "userId", p.id AS "planId"
          FROM dominio.planes p
          JOIN dominio.revisiones_planificacion revision ON revision.usuario_id = p.usuario_id
-         WHERE p.estado = 'active' AND (
+         WHERE p.estado = 'active' AND ($2::uuid IS NULL OR p.usuario_id = $2) AND (
            p.riesgo_revision_comprobada IS DISTINCT FROM revision.revision
            OR p.riesgo_comprobar_en IS NULL OR p.riesgo_comprobar_en <= $1)
          ORDER BY p.riesgo_comprobar_en NULLS FIRST, p.id LIMIT 1`,
-        [now],
+        [now, onlyUserId],
       );
       const candidate = candidates.rows[0];
       if (!candidate) return { kind: "empty" as const };
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
+        // Mismo orden que quien guarda: sus preferencias o su perfil y después la revisión.
+        // Crear un aviso también las lee bloqueadas.
+        await client.query(
+          "SELECT 1 FROM dominio.preferencias_usuario WHERE usuario_id = $1 FOR SHARE",
+          [candidate.userId],
+        );
+        await client.query(
+          "SELECT 1 FROM dominio.perfiles_usuario WHERE usuario_id = $1 FOR SHARE",
+          [candidate.userId],
+        );
         const revisionRow = await client.query<{ revision: string }>(
           `SELECT revision::text FROM dominio.revisiones_planificacion
            WHERE usuario_id = $1 FOR SHARE`,
@@ -140,61 +159,32 @@ export function createRiskReassessment(pool: Pool) {
             ? computePlanning({ source, lockedBlocks, now: now.toISOString(), limits })
             : { kind: "too_many_activities" as const };
         const risk = assessment.kind === "computed" ? assessment.summary.risk : [];
-        for (const item of risk) {
-          await client.query(
-            `INSERT INTO dominio.riesgos_actuales
-             (usuario_id, actividad_id, plan_id, revision_origen, version_algoritmo,
-              minutos_restantes, minutos_capacidad, minutos_margen, nivel, razones,
-              nivel_cambio_en, calculado_en)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-             ON CONFLICT (usuario_id, actividad_id) DO UPDATE SET
-               plan_id = EXCLUDED.plan_id,
-               revision_origen = EXCLUDED.revision_origen,
-               version_algoritmo = EXCLUDED.version_algoritmo,
-               minutos_restantes = EXCLUDED.minutos_restantes,
-               minutos_capacidad = EXCLUDED.minutos_capacidad,
-               minutos_margen = EXCLUDED.minutos_margen,
-               nivel_cambio_en = CASE
-                 WHEN dominio.riesgos_actuales.nivel <> EXCLUDED.nivel
-                   THEN EXCLUDED.calculado_en
-                 ELSE dominio.riesgos_actuales.nivel_cambio_en END,
-               nivel = EXCLUDED.nivel, razones = EXCLUDED.razones,
-               calculado_en = EXCLUDED.calculado_en`,
-            [
-              candidate.userId,
-              item.activityId,
-              plan.id,
-              revision,
-              assessment.kind === "computed"
-                ? assessment.algorithmVersion
-                : storedPlan.algorithmVersion,
-              item.remainingMinutes,
-              item.capacityMinutes,
-              item.marginMinutes,
-              item.level,
-              item.reasons,
-              storedPlan.risk.find((saved) => saved.activityId === item.activityId)?.level ===
-              item.level
-                ? (storedPlan.appliedAt ?? storedPlan.createdAt)
-                : now,
-              now,
-            ],
-          );
-        }
-        await client.query(
-          `DELETE FROM dominio.riesgos_actuales
-           WHERE usuario_id = $1 AND actividad_id <> ALL($2::uuid[])`,
-          [candidate.userId, risk.map((item) => item.activityId)],
+        const alerts = await insertRiskAlerts(
+          client,
+          {
+            userId: candidate.userId,
+            planId: plan.id,
+            activityIds: risk
+              .filter((item) => item.level === "high")
+              .map((item) => item.activityId),
+          },
+          now,
         );
+        // Si un enfriamiento vence antes de la próxima comprobación, se vuelve justo entonces.
+        const periodic = new Date(now.getTime() + RECHECK_MINUTES * 60000);
+        const checkAt =
+          alerts.nextCooldownEndsAt && alerts.nextCooldownEndsAt < periodic
+            ? alerts.nextCooldownEndsAt
+            : periodic;
         await client.query(
           `UPDATE dominio.planes SET riesgo_revision_comprobada = $3,
              riesgo_comprobar_en = $4 WHERE usuario_id = $1 AND id = $2`,
-          [candidate.userId, plan.id, revision, new Date(now.getTime() + 15 * 60000)],
+          [candidate.userId, plan.id, revision, checkAt],
         );
         await client.query("COMMIT");
-        return {
-          kind: assessment.kind === "computed" ? ("assessed" as const) : ("skipped" as const),
-        };
+        return assessment.kind === "computed"
+          ? { kind: "assessed" as const, alerts: alerts.created, risk }
+          : { kind: "skipped" as const };
       } catch (caught) {
         await client.query("ROLLBACK").catch(() => {});
         throw caught;

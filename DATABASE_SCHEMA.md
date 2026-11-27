@@ -56,7 +56,8 @@ La migración 0069 retiró la racha: las tablas `dias_racha` y `progreso_descans
 | `reglas_disponibilidad` | Ventanas semanales. |
 | `planes` | Versiones, incluida vista previa `draft`. |
 | `bloques_plan` | Segmentos asignados. |
-| `evaluaciones_riesgo` | Cálculo determinístico versionado. |
+
+La migración 0073 retiró `riesgos_plan`, `riesgos_actuales` y `trabajo_no_asignado`: el riesgo y el trabajo que no cabe se calculan en memoria y no se guardan. `planes` conserva la última comprobación de riesgo (`riesgo_revision_comprobada` y `riesgo_comprobar_en`) y los avisos `risk_alert` enviados sirven para no repetirlos. Activar los avisos o acortar su enfriamiento vacía `riesgo_comprobar_en` del plan activo (función `pedir_comprobacion_riesgo`). Lo retirado queda solo en el respaldo; la reversión recupera las tres tablas vacías.
 
 La migración 0070 retiró «Un día diferente» (`excepciones_disponibilidad` y `ventanas_excepcion`) y las tareas repetidas (`series_actividades` y las columnas `serie_id` y `ocurre_el` de `actividades`). Las tareas de una serie quedan como tareas sueltas con todos sus datos. Un día futuro sin horas, hoy incluido en la zona de cada estudiante, pasa a ser la hora ocupada «Día sin estudio» de ese día local; un día futuro con horas propias detiene la migración, que lo nombra y no cambia nada. Lo demás queda solo en el respaldo; la reversión recupera la estructura vacía y conserva esas horas ocupadas.
 
@@ -109,7 +110,6 @@ erDiagram
     planes ||--o{ bloques_plan : contiene
     planes |o--o{ planes : deriva
     actividades ||--o{ bloques_plan : distribuye
-    actividades ||--o{ evaluaciones_riesgo : evalua
     usuarios ||--o{ recomendaciones_ia : recibe
     configuracion_ia |o--o{ configuracion_ia : usa_proveedor
     usuarios ||--o{ notificaciones : recibe
@@ -151,7 +151,6 @@ El trabajo restante sale solo de `minutos_estimados` y `porcentaje_progreso`.
 ### Snapshots deliberados
 
 - `segundos_factores.codigos_respaldo`: formato propio de Better Auth.
-- `riesgos_plan.razones` (`text[]`): snapshot del motor.
 - columnas de costo de `uso_ia`: snapshot contable del precio vigente.
 
 ### `reglas_disponibilidad`
@@ -172,17 +171,6 @@ Un índice parcial permite solo un plan activo por usuario.
 ### `bloques_plan`
 
 Contiene snapshot de título (`titulo_instantanea`) para conservar historial. Una restricción de exclusión evita solapamientos activos del mismo usuario.
-
-### `evaluaciones_riesgo`
-
-Guarda:
-
-- trabajo restante;
-- capacidad disponible;
-- margen;
-- nivel;
-- razones estructuradas;
-- versión de algoritmo.
 
 ### Configuración IA
 

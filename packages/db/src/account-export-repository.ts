@@ -103,30 +103,6 @@ const sections = [
     FROM dominio.bloques_plan WHERE usuario_id = $1 ORDER BY id LIMIT $2 OFFSET $3`,
   },
   {
-    name: "unscheduledWork",
-    sql: `SELECT plan_id AS "planId", actividad_id AS "activityId",
-    minutos AS minutes, razon AS reason FROM dominio.trabajo_no_asignado
-    WHERE usuario_id = $1 ORDER BY plan_id, actividad_id LIMIT $2 OFFSET $3`,
-  },
-  {
-    name: "planRisks",
-    sql: `SELECT plan_id AS "planId", actividad_id AS "activityId",
-    minutos_restantes AS "remainingMinutes", minutos_capacidad AS "capacityMinutes",
-    minutos_margen AS "marginMinutes", nivel AS level, razones AS reasons
-    FROM dominio.riesgos_plan WHERE usuario_id = $1
-    ORDER BY plan_id, actividad_id LIMIT $2 OFFSET $3`,
-  },
-  {
-    name: "currentRisks",
-    sql: `SELECT plan_id AS "planId", actividad_id AS "activityId",
-    revision_origen AS "sourceRevision", version_algoritmo AS "algorithmVersion",
-    minutos_restantes AS "remainingMinutes", minutos_capacidad AS "capacityMinutes",
-    minutos_margen AS "marginMinutes", nivel AS level, razones AS reasons,
-    nivel_cambio_en AS "levelChangedAt", calculado_en AS "computedAt"
-    FROM dominio.riesgos_actuales WHERE usuario_id = $1
-    ORDER BY plan_id, actividad_id LIMIT $2 OFFSET $3`,
-  },
-  {
     name: "notifications",
     sql: `SELECT id, tipo AS type, plan_id AS "planId",
     actividad_id AS "activityId", bloque_id AS "blockId",

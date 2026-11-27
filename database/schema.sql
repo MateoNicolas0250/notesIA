@@ -21,7 +21,6 @@ CREATE TYPE estado_plan AS ENUM ('draft', 'active', 'superseded', 'rejected', 'e
 CREATE TYPE motivo_generacion_plan AS ENUM ('manual', 'initial', 'activity_changed', 'availability_changed', 'risk_changed');
 CREATE TYPE estado_bloque_plan AS ENUM ('proposed', 'accepted', 'locked', 'in_progress', 'completed', 'skipped', 'cancelled');
 CREATE TYPE origen_bloque_plan AS ENUM ('user', 'engine', 'import');
-CREATE TYPE nivel_riesgo AS ENUM ('low', 'medium', 'high');
 CREATE TYPE proveedor_ia AS ENUM ('openai', 'anthropic', 'deepseek');
 CREATE TYPE caso_uso_ia AS ENUM (
   'task_extraction',
@@ -304,24 +303,6 @@ ALTER TABLE bloques_plan
     efectivo = true
     AND estado IN ('accepted', 'locked', 'in_progress')
   );
-
-CREATE TABLE evaluaciones_riesgo (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  usuario_id uuid NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
-  actividad_id uuid NOT NULL REFERENCES actividades(id) ON DELETE CASCADE,
-  plan_id uuid REFERENCES planes(id) ON DELETE SET NULL,
-  nivel nivel_riesgo NOT NULL,
-  minutos_restantes integer NOT NULL CHECK (minutos_restantes >= 0),
-  minutos_disponibles integer NOT NULL CHECK (minutos_disponibles >= 0),
-  minutos_margen integer NOT NULL,
-  motivos jsonb NOT NULL DEFAULT '[]'::jsonb,
-  version_algoritmo varchar(40) NOT NULL,
-  evaluado_en timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX evaluaciones_riesgo_actividad_reciente_idx
-  ON evaluaciones_riesgo (actividad_id, evaluado_en DESC);
-CREATE INDEX evaluaciones_riesgo_usuario_nivel_idx
-  ON evaluaciones_riesgo (usuario_id, nivel, evaluado_en DESC);
 
 -- Una fila por proveedor (`tipo` provider) y por caso de uso (`tipo` use). Cada uso apunta a la
 -- fila de su proveedor; la clave se guarda cifrada y ligada al nombre del proveedor.

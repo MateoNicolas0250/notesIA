@@ -750,6 +750,19 @@ export const planBlockSchema = z.object({
   endsAt: z.iso.datetime(),
   isLocked: z.boolean(),
 });
+const unscheduledWorkSchema = z.object({
+  activityId: z.uuid(),
+  minutes: z.number().int().positive(),
+  reason: z.enum(["deadline_passed", "insufficient_capacity", "below_min_session"]),
+});
+const activityRiskSchema = z.object({
+  activityId: z.uuid(),
+  remainingMinutes: z.number().int().nonnegative(),
+  capacityMinutes: z.number().int().nonnegative(),
+  marginMinutes: z.number().int(),
+  level: z.enum(["low", "medium", "high"]),
+  reasons: z.array(z.string()),
+});
 export const planSchema = z.object({
   id: z.uuid(),
   status: z.enum(["draft", "active", "superseded", "rejected"]),
@@ -762,23 +775,6 @@ export const planSchema = z.object({
   maxSessionMinutes: z.number().int().positive(),
   maxDailyMinutes: z.number().int().positive(),
   blocks: z.array(planBlockSchema),
-  unscheduled: z.array(
-    z.object({
-      activityId: z.uuid(),
-      minutes: z.number().int().positive(),
-      reason: z.enum(["deadline_passed", "insufficient_capacity", "below_min_session"]),
-    }),
-  ),
-  risk: z.array(
-    z.object({
-      activityId: z.uuid(),
-      remainingMinutes: z.number().int().nonnegative(),
-      capacityMinutes: z.number().int().nonnegative(),
-      marginMinutes: z.number().int(),
-      level: z.enum(["low", "medium", "high"]),
-      reasons: z.array(z.string()),
-    }),
-  ),
   createdAt: z.iso.datetime(),
   appliedAt: z.iso.datetime().nullable(),
 });
@@ -793,15 +789,15 @@ export const riskAssessmentPageSchema = z.object({
   computedAt: z.iso.datetime(),
   algorithmVersion: z.string(),
   sourceRevision: z.string().regex(/^\d+$/),
-  risk: planSchema.shape.risk,
-  unscheduled: planSchema.shape.unscheduled,
+  risk: z.array(activityRiskSchema),
+  unscheduled: z.array(unscheduledWorkSchema),
 });
 export const planHistoryCursorSchema = z.strictObject({
   createdAt: z.iso.datetime(),
   id: z.uuid(),
 });
 export const planHistoryPageSchema = z.object({
-  items: z.array(planSchema.omit({ blocks: true, unscheduled: true, risk: true })),
+  items: z.array(planSchema.omit({ blocks: true })),
   nextCursor: z.string().nullable(),
 });
 export type PlanPreview = z.infer<typeof planPreviewSchema>;

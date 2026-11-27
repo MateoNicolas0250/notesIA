@@ -7,8 +7,6 @@ type Candidate = {
   planId: string | null;
   blockId: string | null;
   referenceAt: Date | null;
-  riskSource?: "snapshot" | "stored";
-  levelChangedAt?: Date | null;
 };
 
 export function isQuietAt(now: Date, timeZone: string, start: number, end: number) {
@@ -107,6 +105,58 @@ async function insertNotice(
   );
 }
 
+/**
+ * Avisos de riesgo de un plan recién evaluado, dentro de la transacción de quien lo evaluó.
+ * Crea uno por cada tarea abierta de `activityIds` (las de riesgo alto) que no tenga otro
+ * dentro del enfriamiento, sea del plan que sea. Devuelve cuántos creó y cuándo vence el primer
+ * enfriamiento que retuvo uno, para volver a evaluar justo entonces.
+ *
+ * Quien llama ya bloqueó, en este orden, las preferencias, el perfil, la revisión de
+ * planificación y el plan activo: así dos evaluaciones del mismo estudiante no avisan dos veces
+ * ni quedan en bloqueo mutuo con quien guarda.
+ */
+export async function insertRiskAlerts(
+  client: PoolClient,
+  input: { userId: string; planId: string; activityIds: string[] },
+  now: Date,
+) {
+  const open = await client.query<{ activityId: string; cooldownEndsAt: Date | null }>(
+    `SELECT a.id AS "activityId",
+       (SELECT max(n.creada_en) FROM dominio.notificaciones n
+        WHERE n.usuario_id = a.usuario_id AND n.actividad_id = a.id AND n.tipo = 'risk_alert')
+         + notice.enfriamiento_riesgo_minutos * interval '1 minute' AS "cooldownEndsAt"
+     FROM dominio.actividades a
+     JOIN dominio.preferencias_avisos notice ON notice.usuario_id = a.usuario_id
+     WHERE a.usuario_id = $1 AND a.id = ANY($2::uuid[])
+       AND a.estado NOT IN ('completed','cancelled')
+       AND a.eliminado_en IS NULL AND a.archivado_en IS NULL
+     ORDER BY a.id`,
+    [input.userId, input.activityIds],
+  );
+  let created = 0;
+  let nextCooldownEndsAt: Date | null = null;
+  for (const { activityId, cooldownEndsAt } of open.rows) {
+    if (cooldownEndsAt && cooldownEndsAt > now) {
+      if (!nextCooldownEndsAt || cooldownEndsAt < nextCooldownEndsAt)
+        nextCooldownEndsAt = cooldownEndsAt;
+      continue;
+    }
+    created += await insertNotice(
+      client,
+      "risk_alert",
+      {
+        userId: input.userId,
+        activityId,
+        planId: input.planId,
+        blockId: null,
+        referenceAt: null,
+      },
+      now,
+    );
+  }
+  return { created, nextCooldownEndsAt };
+}
+
 export function createNotificationSchedulerRepository(pool: Pool) {
   return {
     async processDue(now: Date = new Date(), limit = 50) {
@@ -149,135 +199,12 @@ export function createNotificationSchedulerRepository(pool: Pool) {
          ORDER BY b.inicia_en, b.id LIMIT $2`,
         [now, limit],
       );
-      const risk = await pool.query<Candidate>(
-        `SELECT * FROM (
-           SELECT ${candidateColumns}, p.id AS "planId", NULL::uuid AS "blockId",
-             NULL::timestamptz AS "referenceAt", 'snapshot'::text AS "riskSource",
-             r.nivel_cambio_en AS "levelChangedAt"
-           FROM dominio.riesgos_actuales r
-           JOIN dominio.planes p ON p.id = r.plan_id AND p.usuario_id = r.usuario_id
-           JOIN dominio.revisiones_planificacion revision ON revision.usuario_id = p.usuario_id
-           JOIN dominio.actividades a ON a.id = r.actividad_id AND a.usuario_id = r.usuario_id
-           JOIN dominio.perfiles_usuario profile ON profile.usuario_id = r.usuario_id
-           JOIN dominio.preferencias_usuario prefs ON prefs.usuario_id = r.usuario_id
-           JOIN dominio.preferencias_avisos notice ON notice.usuario_id = r.usuario_id
-           WHERE p.estado = 'active' AND p.riesgo_revision_comprobada = revision.revision
-             AND r.revision_origen = revision.revision AND r.nivel = 'high'
-             AND prefs.notificaciones_habilitadas
-             AND a.estado NOT IN ('completed','cancelled') AND a.eliminado_en IS NULL
-             AND a.archivado_en IS NULL
-             AND NOT EXISTS (SELECT 1 FROM dominio.notificaciones n
-               WHERE n.usuario_id = r.usuario_id AND n.tipo = 'risk_alert'
-                 AND n.actividad_id = r.actividad_id
-                 AND n.creada_en > $1::timestamptz -
-                   notice.enfriamiento_riesgo_minutos * interval '1 minute'
-                 AND n.creada_en >= r.nivel_cambio_en)
-           UNION ALL
-           SELECT ${candidateColumns}, p.id AS "planId", NULL::uuid AS "blockId",
-             NULL::timestamptz AS "referenceAt", 'stored'::text AS "riskSource",
-             NULL::timestamptz AS "levelChangedAt"
-           FROM dominio.riesgos_plan r
-           JOIN dominio.planes p ON p.id = r.plan_id AND p.usuario_id = r.usuario_id
-           JOIN dominio.revisiones_planificacion revision ON revision.usuario_id = p.usuario_id
-           JOIN dominio.actividades a ON a.id = r.actividad_id AND a.usuario_id = r.usuario_id
-           JOIN dominio.perfiles_usuario profile ON profile.usuario_id = r.usuario_id
-           JOIN dominio.preferencias_usuario prefs ON prefs.usuario_id = r.usuario_id
-           JOIN dominio.preferencias_avisos notice ON notice.usuario_id = r.usuario_id
-           WHERE p.estado = 'active' AND p.revision_origen = revision.revision
-             AND p.riesgo_revision_comprobada IS DISTINCT FROM revision.revision
-             AND r.nivel = 'high' AND prefs.notificaciones_habilitadas
-            
-             AND a.estado NOT IN ('completed','cancelled') AND a.eliminado_en IS NULL
-             AND a.archivado_en IS NULL
-             AND NOT EXISTS (SELECT 1 FROM dominio.notificaciones n
-               WHERE n.usuario_id = r.usuario_id AND n.tipo = 'risk_alert'
-                 AND n.actividad_id = r.actividad_id
-                 AND n.creada_en > $1::timestamptz -
-                   notice.enfriamiento_riesgo_minutos * interval '1 minute')
-         ) candidates ORDER BY "planId", "activityId" LIMIT $2`,
-        [now, limit],
-      );
       let created = 0;
       for (const [type, rows] of [
         ["deadline_reminder", deadline.rows],
         ["block_reminder", block.rows],
-        ["risk_alert", risk.rows],
       ] as const) {
-        for (const row of rows) {
-          if (type !== "risk_alert") {
-            created += await insertNotice(pool, type, row, now);
-            continue;
-          }
-          const client = await pool.connect();
-          try {
-            await client.query("BEGIN");
-            // Preference and profile updates advance the revision. Lock source rows first.
-            await client.query(
-              `SELECT 1 FROM dominio.preferencias_usuario
-               WHERE usuario_id = $1 FOR SHARE`,
-              [row.userId],
-            );
-            await client.query(
-              `SELECT 1 FROM dominio.perfiles_usuario
-               WHERE usuario_id = $1 FOR SHARE`,
-              [row.userId],
-            );
-            const revision = await client.query<{ revision: string }>(
-              `SELECT revision::text FROM dominio.revisiones_planificacion
-               WHERE usuario_id = $1 FOR SHARE`,
-              [row.userId],
-            );
-            const current = await client.query<{ levelChangedAt: Date | null }>(
-              row.riskSource === "snapshot"
-                ? `SELECT r.nivel_cambio_en AS "levelChangedAt"
-                   FROM dominio.riesgos_actuales r
-                   JOIN dominio.planes p ON p.usuario_id = r.usuario_id AND p.id = r.plan_id
-                   JOIN dominio.actividades a ON a.usuario_id = r.usuario_id AND a.id = r.actividad_id
-                   JOIN dominio.preferencias_usuario prefs ON prefs.usuario_id = r.usuario_id
-                   WHERE r.usuario_id = $1 AND r.plan_id = $2 AND r.actividad_id = $3
-                     AND r.nivel = 'high' AND p.estado = 'active'
-                     AND p.riesgo_revision_comprobada = $4::bigint
-                     AND r.revision_origen = $4::bigint
-                     AND prefs.notificaciones_habilitadas
-                     AND a.estado NOT IN ('completed','cancelled')
-                     AND a.eliminado_en IS NULL AND a.archivado_en IS NULL
-                   FOR UPDATE OF r`
-                : `SELECT NULL::timestamptz AS "levelChangedAt"
-                   FROM dominio.riesgos_plan r
-                   JOIN dominio.planes p ON p.usuario_id = r.usuario_id AND p.id = r.plan_id
-                   JOIN dominio.actividades a ON a.usuario_id = r.usuario_id AND a.id = r.actividad_id
-                   JOIN dominio.preferencias_usuario prefs ON prefs.usuario_id = r.usuario_id
-                   WHERE r.usuario_id = $1 AND r.plan_id = $2 AND r.actividad_id = $3
-                     AND r.nivel = 'high' AND p.estado = 'active'
-                     AND p.revision_origen = $4::bigint
-                     AND p.riesgo_revision_comprobada IS DISTINCT FROM $4::bigint
-                     AND prefs.notificaciones_habilitadas
-                     AND a.estado NOT IN ('completed','cancelled')
-                     AND a.eliminado_en IS NULL AND a.archivado_en IS NULL
-                   FOR UPDATE OF r`,
-              [row.userId, row.planId, row.activityId, revision.rows[0]?.revision ?? "-1"],
-            );
-            if (current.rowCount) {
-              const recent = await client.query(
-                `SELECT 1 FROM dominio.notificaciones n
-                 JOIN dominio.preferencias_avisos notice ON notice.usuario_id = n.usuario_id
-                 WHERE n.usuario_id = $1 AND n.actividad_id = $2 AND n.tipo = 'risk_alert'
-                   AND n.creada_en > $3::timestamptz -
-                     notice.enfriamiento_riesgo_minutos * interval '1 minute'
-                   AND ($4::timestamptz IS NULL OR n.creada_en >= $4::timestamptz)
-                 LIMIT 1`,
-                [row.userId, row.activityId, now, current.rows[0]?.levelChangedAt ?? null],
-              );
-              if (!recent.rowCount) created += await insertNotice(client, type, row, now);
-            }
-            await client.query("COMMIT");
-          } catch (caught) {
-            await client.query("ROLLBACK").catch(() => {});
-            throw caught;
-          } finally {
-            client.release();
-          }
-        }
+        for (const row of rows) created += await insertNotice(pool, type, row, now);
       }
       return created;
     },

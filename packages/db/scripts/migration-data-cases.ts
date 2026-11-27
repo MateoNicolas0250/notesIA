@@ -480,4 +480,59 @@ export const migrationDataCases: MigrationDataCase[] = [
       expect(usage.rows).toEqual(RETIRED_AI_USE_CASES.map((useCase) => ({ useCase, rows: 1 })));
     },
   },
+  {
+    name: "T6: se retiran las tablas de riesgo y de trabajo sin asignar",
+    // Otra cuenta con un plan activo ya comprobado, un bloque, un aviso de riesgo leído con su
+    // envío y su propio enfriamiento. Todo eso evita repetir o perder avisos y debe quedar igual,
+    // aunque cuelgue de las mismas filas que lo que se retira.
+    seed: `
+      update dominio.preferencias_avisos
+      set enfriamiento_riesgo_minutos = 600, version = 2, actualizado_en = '2026-01-04T00:00:00Z'
+      where usuario_id = 'a0000000-0000-4000-8000-000000000003';
+      insert into dominio.planes
+        (id, usuario_id, estado, version_algoritmo, revision_origen, fecha_desde, fecha_hasta,
+         sesion_minima, sesion_maxima, maximo_diario, creado_en, aplicado_en,
+         riesgo_revision_comprobada, riesgo_comprobar_en, version)
+      values ('b7000000-0000-4000-8000-0000000000e1', 'a0000000-0000-4000-8000-000000000003',
+        'active', 'synthetic-2', 7, '2026-01-12', '2026-01-19', 20, 60, 120,
+        '2026-01-12T01:00:00.654321Z', '2026-01-12T02:00:00.123456Z', 6,
+        '2026-01-12T02:15:00.987654Z', 4);
+      insert into dominio.bloques_plan
+        (id, usuario_id, plan_id, actividad_id, inicia_en, termina_en, bloqueado)
+      values ('b8000000-0000-4000-8000-0000000000e1', 'a0000000-0000-4000-8000-000000000003',
+        'b7000000-0000-4000-8000-0000000000e1', 'b1000000-0000-4000-8000-0000000000e1',
+        '2026-01-13T10:00:00Z', '2026-01-13T10:45:00Z', true);
+      insert into dominio.notificaciones
+        (id, usuario_id, tipo, plan_id, actividad_id, leida_en, version, creada_en)
+      values ('c3000000-0000-4000-8000-0000000000e1', 'a0000000-0000-4000-8000-000000000003',
+        'risk_alert', 'b7000000-0000-4000-8000-0000000000e1',
+        'b1000000-0000-4000-8000-0000000000e1', '2026-01-12T03:00:00Z', 2,
+        '2026-01-12T02:01:00.112233Z');
+      insert into dominio.dispositivos_push (usuario_id, id, plataforma, token_cifrado)
+      values ('a0000000-0000-4000-8000-000000000003', 'c4000000-0000-4000-8000-0000000000e1',
+        'android', '\\x05ee');
+      insert into dominio.envios_push
+        (id, usuario_id, dispositivo_id, notificacion_id, estado, intentos, disponible_en)
+      values ('c5000000-0000-4000-8000-0000000000e1', 'a0000000-0000-4000-8000-000000000003',
+        'c4000000-0000-4000-8000-0000000000e1', 'c3000000-0000-4000-8000-0000000000e1',
+        'pending', 1, '2026-01-12T07:00:00Z');
+      insert into dominio.riesgos_plan
+        (usuario_id, plan_id, actividad_id, minutos_restantes, minutos_capacidad, minutos_margen,
+         nivel, razones)
+      values ('a0000000-0000-4000-8000-000000000003', 'b7000000-0000-4000-8000-0000000000e1',
+        'b1000000-0000-4000-8000-0000000000e1', 60, 45, -15, 'high', '{capacity_deficit}');
+      insert into dominio.riesgos_actuales
+        (usuario_id, actividad_id, plan_id, revision_origen, version_algoritmo,
+         minutos_restantes, minutos_capacidad, minutos_margen, nivel, razones, nivel_cambio_en,
+         calculado_en)
+      values ('a0000000-0000-4000-8000-000000000003', 'b1000000-0000-4000-8000-0000000000e1',
+        'b7000000-0000-4000-8000-0000000000e1', 6, 'synthetic-2', 60, 45, -15, 'high',
+        '{capacity_deficit}', '2026-01-12T02:00:00Z', '2026-01-12T02:00:30Z');
+      insert into dominio.trabajo_no_asignado (usuario_id, plan_id, actividad_id, minutos, razon)
+      values ('a0000000-0000-4000-8000-000000000003', 'b7000000-0000-4000-8000-0000000000e1',
+        'b1000000-0000-4000-8000-0000000000e1', 15, 'below_min_session');
+    `,
+    // Sin traspaso: el riesgo se vuelve a calcular y los planes conservan su última comprobación.
+    removes: ["dominio.riesgos_plan", "dominio.riesgos_actuales", "dominio.trabajo_no_asignado"],
+  },
 ];

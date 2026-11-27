@@ -95,7 +95,8 @@ while (running) {
     const result = await outbox.processOne();
     const planResult = await autoPlanner.processOne();
     const riskResult = await riskReassessment.processOne();
-    const scheduled = await scheduler.processDue();
+    const scheduled =
+      (await scheduler.processDue()) + (riskResult.kind === "assessed" ? riskResult.alerts : 0);
     const pushResult =
       push && fcmSender ? await push.processOne(fcmSender) : { kind: "empty" as const };
     const deletionResult = deletion ? await deletion.processDue() : "empty";

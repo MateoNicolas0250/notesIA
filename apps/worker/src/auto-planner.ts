@@ -149,7 +149,6 @@ export function createAutoPlanner(pool: Pool) {
           endsAt: new Date(block.endsAt),
           isLocked: false,
         })),
-        ...computed.summary,
       });
       if (!draft) throw new Error("Automatic plan draft was not persisted");
       const applied = await plans.apply(userId, draft.id, draft.version, { notify: false });

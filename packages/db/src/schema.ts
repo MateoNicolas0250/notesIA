@@ -194,35 +194,6 @@ export const planBlocks = domainSchema.table("bloques_plan", {
   isLocked: boolean("bloqueado").notNull().default(false),
 });
 
-export const unscheduledWork = domainSchema.table("trabajo_no_asignado", {
-  userId: uuid("usuario_id").notNull(),
-  planId: uuid("plan_id")
-    .notNull()
-    .references(() => plans.id, { onDelete: "cascade" }),
-  activityId: uuid("actividad_id")
-    .notNull()
-    .references(() => activities.id, { onDelete: "cascade" }),
-  minutes: integer("minutos").notNull(),
-  reason: text("razon", {
-    enum: ["deadline_passed", "insufficient_capacity", "below_min_session"],
-  }).notNull(),
-});
-
-export const planRisks = domainSchema.table("riesgos_plan", {
-  userId: uuid("usuario_id").notNull(),
-  planId: uuid("plan_id")
-    .notNull()
-    .references(() => plans.id, { onDelete: "cascade" }),
-  activityId: uuid("actividad_id")
-    .notNull()
-    .references(() => activities.id, { onDelete: "cascade" }),
-  remainingMinutes: integer("minutos_restantes").notNull(),
-  capacityMinutes: integer("minutos_capacidad").notNull(),
-  marginMinutes: integer("minutos_margen").notNull(),
-  level: text("nivel", { enum: ["low", "medium", "high"] }).notNull(),
-  reasons: text("razones").array().notNull(),
-});
-
 export const idempotencyKeys = domainSchema.table("claves_idempotencia", {
   userId: uuid("usuario_id")
     .notNull()

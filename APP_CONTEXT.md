@@ -121,7 +121,7 @@ El estudiante puede tener toda la información registrada y aun así no saber si
 - calcular margen o déficit;
 - clasificar riesgo;
 - explicar las razones;
-- alertar solo cuando cambia el nivel o termina el periodo de enfriamiento.
+- alertar el riesgo alto como mucho una vez por tarea en cada periodo de enfriamiento.
 
 ### IA acotada
 
@@ -161,7 +161,6 @@ erDiagram
     USER ||--o{ PLAN : genera
     PLAN ||--o{ PLAN_BLOCK : contiene
     ACTIVITY ||--o{ PLAN_BLOCK : distribuye
-    ACTIVITY ||--o{ RISK_ASSESSMENT : evalua
     USER ||--o{ AI_RECOMMENDATION : recibe
     USER ||--o{ NOTIFICATION : recibe
     USER ||--o{ CONSENT_RECORD : decide
@@ -196,7 +195,8 @@ erDiagram
 - Los bloques bloqueados se conservan salvo conflicto imposible.
 - El usuario ve diferencias antes de aceptar.
 - Ningún texto generado por IA tiene autoridad para aplicar cambios.
-- Un plan puede contener trabajo no asignado con razón explícita.
+- El motor informa el trabajo que no cabe con una razón explícita; el plan guarda solo sus
+  bloques.
 
 ### Riesgo
 
@@ -215,6 +215,13 @@ Clasificación inicial:
 - **alto:** margen negativo, plazo vencido o conflicto imposible.
 
 Los umbrales se versionan y prueban. Un LLM no decide el nivel.
+
+El riesgo no se guarda: la API lo calcula cuando se consulta y el worker lo calcula en memoria
+para el plan activo (al cambiar sus fuentes, cada 15 minutos y cuando vence un enfriamiento).
+En la misma transacción crea el aviso `risk_alert` de cada tarea abierta en riesgo alto sin
+otro aviso dentro del enfriamiento. Si vuelve a subir a alto antes de que venza, no se adelanta
+otro. Las horas de silencio retrasan el envío push, no la creación del aviso. La app no muestra
+el riesgo en pantalla: el estudiante recibe el aviso.
 
 ### IA
 
@@ -248,9 +255,9 @@ Los umbrales se versionan y prueban. Un LLM no decide el nivel.
 5. Ordenar por restricciones: vencimiento, déficit, prioridad y antigüedad.
 6. Dividir en sesiones válidas.
 7. Asignar a huecos antes del plazo.
-8. Registrar trabajo no asignado.
+8. Calcular el trabajo no asignado.
 9. Recalcular riesgo.
-10. Guardar un plan `draft` con versión del algoritmo.
+10. Guardar un plan `draft` con sus bloques y la versión del algoritmo.
 
 ```text
 freeSlots = buildFreeSlots(availability, exceptions, events, lockedBlocks)
@@ -285,7 +292,7 @@ return draftPlan + riskAssessments
 ### Replanificar
 
 1. Solicitar preview.
-2. Mostrar movimientos, nuevos bloques y trabajo no ubicado.
+2. Mostrar movimientos y nuevos bloques.
 3. Permitir mover, bloquear o quitar bloques de la propuesta.
 4. Confirmar.
 5. Aplicar en transacción con control de versión.

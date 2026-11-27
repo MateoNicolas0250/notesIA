@@ -105,21 +105,14 @@ La suspensión revoca sesiones y bloquea nuevos inicios hasta reactivar.
 `0032` guarda el último latido del worker para el panel de salud; cada ciclo lo
 actualiza aunque no haya trabajos disponibles.
 `0033` permite repetir una alerta de riesgo una vez vencido el enfriamiento.
-El worker serializa por evaluación activa y vuelve a comprobar la revisión antes de
-crear cada alerta; los índices de plazo y bloque siguen evitando sus duplicados.
+El worker evita duplicarla evaluando y avisando con el plan activo bloqueado (ver
+`0073`); los índices de plazo y bloque siguen evitando sus duplicados.
 `0034` añadió la eliminación lógica de actividades (su evento en el historial se
 retiró con `0071`). La API marca `eliminado_en` sin romper referencias; las
 consultas de agenda y el planificador excluyen esa actividad.
-`0035` guarda una evaluación de riesgo actual separada de `riesgos_plan`, que es
-el historial inmutable del plan. El worker la recalcula al cambiar la revisión
-de actividades, disponibilidad o eventos y, sin cambios, cada 15 minutos
-mientras haya un plan activo. Los avisos de riesgo usan esa evaluación si coincide
-con la revisión actual; una nueva entrada a nivel alto puede generar otro aviso
-incluso durante el enfriamiento del nivel alto anterior. Antes del primer cálculo
-se puede usar el riesgo del plan aplicado si sus fuentes siguen vigentes. Un
-horizonte vencido no produce riesgo actual ni aviso nuevo. La migración no borra
-planes ni avisos existentes; su rollback requiere intervención manual porque
-eliminaría evaluaciones ya usadas por avisos.
+`0035` añadió una evaluación de riesgo actual por tarea y la última comprobación
+de cada plan. La comprobación sigue en `planes`; la tabla de evaluaciones la retiró
+`0073`. Su rollback requiere intervención manual.
 `0036` guarda precios de entrada y salida por millón de tokens USD en cada ruta
 de IA y copia esos precios a cada uso nuevo. El costo usa aritmética decimal;
 las filas históricas sin precios conservan costo desconocido. Su rollback manual
@@ -297,6 +290,29 @@ Se aplica con la API y el worker detenidos, con respaldo previo (es la única co
 lo retirado) y publicando juntos API, worker y panel. La reversión manual recupera las
 cinco tablas con los proveedores, las dos rutas vigentes (sin respaldo) y las 50
 sugerencias de `0061`; las demás quedan vacías.
+
+`0073` retira `riesgos_plan`, `riesgos_actuales` y `trabajo_no_asignado`. Quedan
+35 tablas.
+
+- El worker calcula el riesgo en memoria y, en la misma transacción, crea los avisos
+  `risk_alert`: como mucho uno por tarea en cada periodo de enfriamiento. Comprueba un
+  plan activo al cambiar sus fuentes, cada 15 minutos y justo cuando vence un
+  enfriamiento que retuvo un aviso. Activar los avisos o acortar el enfriamiento pide
+  comprobarlo en la siguiente vuelta (dos disparadores nuevos).
+- No hay traspaso: aplicar la migración no repite los avisos recientes ni pierde los
+  pendientes.
+- Diferencias con lo anterior: si una tarea vuelve a subir a riesgo alto dentro del
+  enfriamiento, ya no se adelanta otro aviso (los siguientes siguen contando desde el
+  último enviado); y no se avisa con una evaluación anterior, así que al terminar el
+  horizonte de un plan no sale un último aviso.
+- Los planes (`/v1/plans/*`) dejan de devolver `risk` y `unscheduled`, y el Excel de la
+  cuenta pierde las hojas «Trabajo sin asignar», «Riesgos de planes» y «Riesgos
+  actuales». `GET /v1/risk-assessments` no cambia.
+
+Se aplica con la API y el worker detenidos, con respaldo previo (es la única copia de
+lo retirado) y publicando juntos API, worker y APK: una APK anterior exige `risk` y
+`unscheduled`. La reversión manual recupera las tres tablas vacías; el primer cálculo
+del código anterior puede repetir un aviso de riesgo alto dentro del enfriamiento.
 
 `db:test:migration-data:local` crea una base temporal hasta `0066`, la llena con las
 filas sintéticas de `packages/db/scripts/migration-data-seed.sql`, aplica lo pendiente
@@ -548,7 +564,7 @@ plist y referencias del proyecto, pero no se declara un build iOS aprobado.
   preferencias guardadas si no se envían `minSessionMinutes`, `maxSessionMinutes`
   y `maxDailyMinutes`. `PATCH /v1/plans/:id/blocks/:blockId`
   mueve o bloquea un bloque. `DELETE /v1/plans/:id/blocks/:blockId` con `{version}`
-  quita un bloque desbloqueado del borrador y recalcula trabajo no asignado y riesgo;
+  quita un bloque desbloqueado del borrador. Los planes solo devuelven sus bloques;
   `POST /v1/plans/:id/apply` aplica expresamente con `version`.
   Repetir `apply` con la versión del borrador ya aplicado devuelve el plan activo
   sin crear otro evento de outbox.
@@ -563,9 +579,8 @@ plist y referencias del proyecto, pero no se declara un build iOS aprobado.
   `through` es exclusivo y el rango máximo es 31 días.
 - El trabajo restante de cada tarea es su estimación por lo que falta de avance,
   redondeado hacia arriba. Una actividad sin minutos pendientes no recibe riesgo
-  actual. El worker recalcula el riesgo de un plan activo tras cambiar las fuentes;
-  los avisos esperan la evaluación de la nueva revisión. El historial del plan no se
-  modifica.
+  actual. El worker recalcula en memoria el riesgo de un plan activo tras cambiar las
+  fuentes y crea ahí sus avisos. El historial del plan no se modifica.
 
 ## Progreso y preferencias en API
 
@@ -621,8 +636,9 @@ transacción que activa la nueva versión. `apps/worker` reclama eventos pendien
 con `FOR UPDATE SKIP LOCKED`, crea una notificación interna una sola vez y reintenta
 con backoff hasta diez intentos. Al entregar `plan.applied`, lee y bloquea la
 preferencia general dentro de la transacción: una desactivación concurrente
-confirmada antes de la entrega impide crear el aviso. El programador del worker crea avisos de plazo,
-bloque y riesgo alto según preferencias y horario local. `GET /v1/notifications`
+confirmada antes de la entrega impide crear el aviso. El programador del worker crea
+avisos de plazo y bloque, y la comprobación de riesgo los de riesgo alto, según las
+preferencias. `GET /v1/notifications`
 lista el buzón paginado y `POST /v1/notifications/:id/read` marca leído con control
 de versión. El worker conserva exclusivamente los avisos internos; no intenta una
 entrega push externa.
