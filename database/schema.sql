@@ -557,22 +557,30 @@ CREATE UNIQUE INDEX solicitudes_eliminacion_cuenta_abierta_uq
   ON solicitudes_eliminacion_cuenta (usuario_id)
   WHERE estado IN ('requested', 'confirmed', 'processing');
 
-CREATE TABLE registros_auditoria (
-  id bigserial PRIMARY KEY,
-  actor_usuario_id uuid REFERENCES usuarios(id) ON DELETE SET NULL,
-  objetivo_usuario_id uuid REFERENCES usuarios(id) ON DELETE SET NULL,
-  accion varchar(120) NOT NULL,
-  tipo_recurso varchar(80) NOT NULL,
-  recurso_id varchar(120),
-  solicitud_id uuid,
-  direccion_ip inet,
-  metadatos jsonb NOT NULL DEFAULT '{}'::jsonb,
-  creado_en timestamptz NOT NULL DEFAULT now()
+-- Sin claves foráneas: la auditoría sobrevive a la cuenta. La aplicación solo lee y añade.
+CREATE TABLE auditoria (
+  id uuid PRIMARY KEY,
+  categoria text NOT NULL CHECK (categoria IN ('admin', 'deletion')),
+  accion text NOT NULL,
+  actor_id uuid,
+  objetivo_id uuid,
+  detalle jsonb,
+  sujeto_hash bytea,
+  registrado_en timestamptz NOT NULL DEFAULT now(),
+  expira_en timestamptz,
+  -- La migración 0068 limita además las acciones de cada categoría y la forma de `detalle`.
+  CHECK (categoria <> 'admin' OR (
+    actor_id IS NOT NULL AND objetivo_id IS NOT NULL
+    AND sujeto_hash IS NULL AND expira_en IS NULL)),
+  CHECK (categoria <> 'deletion' OR (
+    actor_id IS NULL AND objetivo_id IS NULL AND detalle IS NULL
+    AND sujeto_hash IS NOT NULL AND octet_length(sujeto_hash) = 32
+    AND expira_en IS NOT NULL AND expira_en > registrado_en))
 );
-CREATE INDEX registros_auditoria_actor_idx
-  ON registros_auditoria (actor_usuario_id, creado_en DESC);
-CREATE INDEX registros_auditoria_recurso_idx
-  ON registros_auditoria (tipo_recurso, recurso_id, creado_en DESC);
+CREATE INDEX auditoria_admin_fecha_idx
+  ON auditoria (registrado_en DESC, id DESC) WHERE categoria = 'admin';
+CREATE INDEX auditoria_expiracion_idx
+  ON auditoria (expira_en) WHERE categoria = 'deletion';
 
 CREATE TABLE claves_idempotencia (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

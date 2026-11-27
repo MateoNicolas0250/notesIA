@@ -211,9 +211,9 @@ test("admin cursors preserve microseconds for users, documents, audit and roles"
       [target, index + 1, preciseTime(index)],
     );
     await seed.query(
-      `insert into dominio.auditoria_admin
-       (id, actor_id, accion, objetivo_id, registrado_en)
-       values ($1,$2,'privacy_document.created',$3,$4::timestamptz)`,
+      `insert into dominio.auditoria
+       (id, categoria, actor_id, accion, objetivo_id, registrado_en)
+       values ($1,'admin',$2,'privacy_document.created',$3,$4::timestamptz)`,
       [crypto.randomUUID(), owner, target, preciseTime(index)],
     );
     await seed.query(
@@ -227,6 +227,13 @@ test("admin cursors preserve microseconds for users, documents, audit and roles"
       [actor, preciseTime(index)],
     );
   }
+  // Una fila de eliminación comparte la tabla, pero no entra en las páginas del panel.
+  await seed.query(
+    `insert into dominio.auditoria
+     (id, categoria, accion, sujeto_hash, registrado_en, expira_en)
+     values ($1,'deletion','requested',$2,$3::timestamptz,$3::timestamptz + interval '1 year')`,
+    [crypto.randomUUID(), Buffer.alloc(32, 1), preciseTime(0)],
+  );
   const repository = createAdminRepository(runtime, "pagination-test-secret");
   const users = await repository.listUsers(null);
   expect(users[19]?.cursorCreatedAt).toBe(preciseTime(1));

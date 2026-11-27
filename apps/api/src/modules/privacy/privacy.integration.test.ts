@@ -504,7 +504,11 @@ test("only an administrator can publish documents and each action is audited", a
   ).toHaveLength(1);
   const audit = await app.request("/v1/admin/audit", { headers: { cookie: adminCookie } });
   expect(audit.status).toBe(200);
-  const auditBody = (await audit.json()) as { items: Array<{ action: string; actorId: string }> };
+  const auditBody = (await audit.json()) as {
+    items: Array<{ action: string; actorId: string; target: unknown }>;
+  };
+  const documentTarget = { kind: "document", type: "privacy", version: 1 };
+  expect(auditBody.items.map((item) => item.target)).toEqual([documentTarget, documentTarget]);
   expect(auditBody.items.map((item) => item.action).sort()).toEqual([
     "privacy_document.created",
     "privacy_document.published",
@@ -977,6 +981,25 @@ test("only an administrator can publish documents and each action is audited", a
   ).toBe(200);
   expect(outboundAi).toHaveLength(4);
   expect(outboundAi[3]?.url).toContain("anthropic.com");
+  const aiAudit = (await (
+    await app.request("/v1/admin/audit", { headers: { cookie: adminCookie } })
+  ).json()) as { items: Array<{ action: string; target: { provider?: string } | null }> };
+  // Cada acción de IA muestra el proveedor afectado.
+  expect(
+    [
+      ...new Set(
+        aiAudit.items
+          .filter((item) => item.action.startsWith("ai_"))
+          .map((item) => `${item.action} ${item.target?.provider}`),
+      ),
+    ].sort(),
+  ).toEqual([
+    "ai_provider.updated anthropic",
+    "ai_provider.updated openai",
+    "ai_route.tested anthropic",
+    "ai_route.tested openai",
+    "ai_route.updated openai",
+  ]);
 
   const student = await seed.query<{ id: string }>(
     "SELECT id FROM autenticacion.usuarios WHERE correo = $1",
@@ -1285,8 +1308,8 @@ test("deletion request, cancellation and due purge isolate users and revoke sess
     [ruleA, idA, ruleB, idB],
   );
   await seed.query(
-    `INSERT INTO dominio.auditoria_admin (id, actor_id, accion, objetivo_id)
-     VALUES ($1,$2,'role.assigned',$3),($4,$3,'role.removed',$2)`,
+    `INSERT INTO dominio.auditoria (id, categoria, actor_id, accion, objetivo_id)
+     VALUES ($1,'admin',$2,'role.assigned',$3),($4,'admin',$3,'role.removed',$2)`,
     [crypto.randomUUID(), idA, idB, crypto.randomUUID()],
   );
 
@@ -1301,8 +1324,8 @@ test("deletion request, cancellation and due purge isolate users and revoke sess
   expect(first).toMatchObject({ status: "pending" });
   expect((await request(cookieA, "PrivacyIntegration2026!")).status).toBe(202);
   const eventsAfterRepeat = await seed.query<{ total: number }>(
-    `SELECT count(*)::integer AS total FROM dominio.auditoria_eliminaciones
-     WHERE accion = 'requested'`,
+    `SELECT count(*)::integer AS total FROM dominio.auditoria
+     WHERE categoria = 'deletion' AND accion = 'requested'`,
   );
   expect(eventsAfterRepeat.rows[0]?.total).toBe(1);
 
@@ -1383,15 +1406,18 @@ test("deletion request, cancellation and due purge isolate users and revoke sess
     ).rowCount,
   ).toBe(0);
   const adminAudit = await seed.query<{ actorId: string; targetId: string }>(
-    `SELECT actor_id AS "actorId", objetivo_id AS "targetId" FROM dominio.auditoria_admin
+    `SELECT actor_id AS "actorId", objetivo_id AS "targetId" FROM dominio.auditoria
      WHERE actor_id = $1 OR objetivo_id = $1`,
     [idA],
   );
   expect(adminAudit.rows).toHaveLength(2);
   const deletionAudit = await seed.query<{ subjectHash: Buffer; action: string }>(
     `SELECT sujeto_hash AS "subjectHash", accion AS action
-     FROM dominio.auditoria_eliminaciones ORDER BY registrada_en`,
+     FROM dominio.auditoria WHERE categoria = 'deletion' ORDER BY registrado_en`,
   );
+  // La pantalla del panel no lista las filas de eliminación: no tienen actor ni afectado.
+  const panelAudit = await createAdminRepository(authPool, authSecret).listAudit(null);
+  expect(panelAudit.filter((row) => !row.actorId || !row.targetId)).toEqual([]);
   expect(deletionAudit.rows.map((row) => row.action).sort()).toEqual([
     "cancelled",
     "completed",
@@ -1405,16 +1431,20 @@ test("deletion request, cancellation and due purge isolate users and revoke sess
 
   expect(
     await authPool
-      .query(`DELETE FROM dominio.auditoria_eliminaciones WHERE accion = 'completed'`)
+      .query(`DELETE FROM dominio.auditoria WHERE accion = 'completed'`)
       .then(() => false)
       .catch(() => true),
   ).toBe(true);
   await seed.query(
-    `UPDATE dominio.auditoria_eliminaciones
-     SET registrada_en = now() - interval '2 days', expira_en = now() - interval '1 day'
-     WHERE id = (SELECT id FROM dominio.auditoria_eliminaciones ORDER BY id LIMIT 1)`,
+    `UPDATE dominio.auditoria
+     SET registrado_en = now() - interval '2 days', expira_en = now() - interval '1 day'
+     WHERE id = (SELECT id FROM dominio.auditoria WHERE categoria = 'deletion'
+       ORDER BY id LIMIT 1)`,
   );
+  const adminRows = "SELECT id FROM dominio.auditoria WHERE categoria = 'admin' ORDER BY id";
+  const adminBeforePurge = (await seed.query(adminRows)).rows;
   expect(await deletions.purgeExpiredAudit()).toBe(1);
+  expect((await seed.query(adminRows)).rows).toEqual(adminBeforePurge);
 });
 
 test("deletion routes stay disabled without an approved policy", async () => {

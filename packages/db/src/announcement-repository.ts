@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { recordAdminAudit } from "./audit";
 
 export type AnnouncementRow = {
   id: string;
@@ -118,11 +119,10 @@ export function createAnnouncementRepository(pool: Pool) {
           input.id,
           created.rows[0]?.created ?? 0,
         ]);
-        await client.query(
-          `INSERT INTO dominio.auditoria_admin (id, actor_id, accion, objetivo_id)
-           VALUES ($1, $2, 'announcement.sent', $3)`,
-          [crypto.randomUUID(), actorId, input.id],
-        );
+        await recordAdminAudit(client, actorId, {
+          action: "announcement.sent",
+          targetId: input.id,
+        });
         await client.query("COMMIT");
         return { kind: "sent" as const, row: (await get(input.id)) as AnnouncementRow };
       } catch (error) {

@@ -88,7 +88,7 @@ El DDL de referencia se encuentra en `database/schema.sql`.
 
 | Tabla | Función |
 |---|---|
-| `registros_auditoria` | Acciones sensibles. |
+| `auditoria` | Acciones sensibles. `categoria = 'admin'`: acciones del panel con actor, afectado y `detalle` (documento, proveedor de IA o sugerencia). `categoria = 'deletion'`: eliminación de cuentas sin identificadores directos, purgada al vencer su retención. Cada categoría tiene su forma por CHECK y la aplicación solo lee y añade. La migración 0068 unió `auditoria_admin` y `auditoria_eliminaciones`. |
 | `claves_idempotencia` | Deduplicación de mutaciones. |
 | `eventos_salida` | Entrega fiable a worker. |
 | `configuracion_sistema` | Configuración global no secreta. |
@@ -216,7 +216,7 @@ El modelo se almacena como string configurable. No se hardcodea “latest”.
 - recomendaciones pendientes;
 - notificaciones por estado/fecha;
 - eventos de salida por estado/disponibilidad;
-- auditoría por recurso/fecha.
+- auditoría del panel por fecha y eliminaciones por vencimiento.
 
 ## Constraints esenciales
 

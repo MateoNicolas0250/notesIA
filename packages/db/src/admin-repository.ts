@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { type AdminAuditAction, recordAdminAudit } from "./audit";
 import { revokeUserSecureSessions } from "./auth-secure-storage";
 import type { PrivacyDocument, PrivacyLanguage, PrivacyType } from "./privacy-repository";
 
@@ -10,21 +11,7 @@ export type AdminDocument = Omit<PrivacyDocument, "publishedAt"> & {
 export type AdminAudit = {
   id: string;
   actorId: string;
-  action:
-    | "privacy_document.created"
-    | "privacy_document.published"
-    | "ai_provider.updated"
-    | "ai_route.updated"
-    | "ai_route.tested"
-    | "role.assigned"
-    | "role.changed"
-    | "role.removed"
-    | "account.suspended"
-    | "account.reactivated"
-    | "assistant_suggestion.created"
-    | "assistant_suggestion.updated"
-    | "assistant_suggestion.deleted"
-    | "announcement.sent";
+  action: AdminAuditAction;
   targetId: string;
   recordedAt: Date;
   actorEmail: string | null;
@@ -215,16 +202,10 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
            WHERE id = $1 RETURNING estado_version AS version, suspendido_en AS "suspendedAt"`,
           [userId, suspended],
         );
-        await client.query(
-          `INSERT INTO dominio.auditoria_admin (id, actor_id, accion, objetivo_id)
-           VALUES ($1,$2,$3,$4)`,
-          [
-            crypto.randomUUID(),
-            actorId,
-            suspended ? "account.suspended" : "account.reactivated",
-            userId,
-          ],
-        );
+        await recordAdminAudit(client, actorId, {
+          action: suspended ? "account.suspended" : "account.reactivated",
+          targetId: userId,
+        });
         await client.query("COMMIT");
         return {
           kind: "changed" as const,
@@ -370,23 +351,27 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
       );
       return result.rows;
     },
+    /** Solo las acciones del panel: las de eliminación de cuentas no tienen actor. */
     async listAudit(cursor: { recordedAt: string; id: string } | null) {
+      // Documentos y proveedores salen de `detalle` (sus datos no cambian). Sugerencias y
+      // avisos se leen de su tabla: la pantalla muestra su estado actual.
       const result = await pool.query<AdminAudit>(
         `SELECT a.id, a.actor_id AS "actorId", a.accion AS action,
            a.objetivo_id AS "targetId", a.registrado_en AS "recordedAt",
            actor.correo AS "actorEmail", target.correo AS "targetEmail",
-           document.tipo AS "documentType", document.version AS "documentVersion",
-           provider.proveedor AS "provider", suggestion.texto AS "suggestion", announcement.titulo AS "announcement",
+           a.detalle ->> 'type' AS "documentType",
+           (a.detalle ->> 'version')::integer AS "documentVersion",
+           a.detalle ->> 'provider' AS "provider",
+           suggestion.texto AS "suggestion", announcement.titulo AS "announcement",
            to_char(a.registrado_en AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
              AS "cursorRecordedAt"
-         FROM dominio.auditoria_admin a
+         FROM dominio.auditoria a
          LEFT JOIN autenticacion.usuarios actor ON actor.id = a.actor_id
          LEFT JOIN autenticacion.usuarios target ON target.id = a.objetivo_id
-         LEFT JOIN dominio.documentos_privacidad document ON document.id = a.objetivo_id
-         LEFT JOIN dominio.proveedores_ia provider ON provider.id = a.objetivo_id
          LEFT JOIN dominio.sugerencias_asistente suggestion ON suggestion.id = a.objetivo_id
          LEFT JOIN dominio.anuncios announcement ON announcement.id = a.objetivo_id
-         WHERE ($1::timestamptz IS NULL OR (a.registrado_en, a.id) < ($1, $2::uuid))
+         WHERE a.categoria = 'admin'
+           AND ($1::timestamptz IS NULL OR (a.registrado_en, a.id) < ($1, $2::uuid))
          ORDER BY a.registrado_en DESC, a.id DESC LIMIT 21`,
         [cursor?.recordedAt ?? null, cursor?.id ?? null],
       );
@@ -414,11 +399,11 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
            VALUES ($1,$2,$3,$4,$5) RETURNING ${documentColumns}`,
           [input.id, input.type, input.version, input.language, input.content],
         );
-        await client.query(
-          `INSERT INTO dominio.auditoria_admin (id, actor_id, accion, objetivo_id)
-           VALUES ($1,$2,'privacy_document.created',$3)`,
-          [crypto.randomUUID(), actorId, input.id],
-        );
+        await recordAdminAudit(client, actorId, {
+          action: "privacy_document.created",
+          targetId: input.id,
+          detail: { kind: "document", type: input.type, version: input.version },
+        });
         await client.query("COMMIT");
         return { kind: "created" as const, row: inserted.rows[0] };
       } catch (error) {
@@ -466,11 +451,11 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
            WHERE id = $1 RETURNING ${documentColumns}`,
           [id],
         );
-        await client.query(
-          `INSERT INTO dominio.auditoria_admin (id, actor_id, accion, objetivo_id)
-           VALUES ($1,$2,'privacy_document.published',$3)`,
-          [crypto.randomUUID(), actorId, id],
-        );
+        await recordAdminAudit(client, actorId, {
+          action: "privacy_document.published",
+          targetId: id,
+          detail: { kind: "document", type: document.type, version: document.version },
+        });
         await client.query("COMMIT");
         return { kind: "published" as const, row: published.rows[0] };
       } catch (error) {
@@ -559,11 +544,7 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
             [userId, role],
           );
         }
-        await client.query(
-          `INSERT INTO dominio.auditoria_admin (id, actor_id, accion, objetivo_id)
-           VALUES ($1,$2,$3,$4)`,
-          [crypto.randomUUID(), actorId, action, userId],
-        );
+        await recordAdminAudit(client, actorId, { action, targetId: userId });
         await client.query("COMMIT");
         return { kind: "saved" as const, version: nextVersion };
       } catch (error) {
@@ -613,11 +594,7 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
         await client.query("DELETE FROM autenticacion.roles_usuario WHERE usuario_id = $1", [
           userId,
         ]);
-        await client.query(
-          `INSERT INTO dominio.auditoria_admin (id, actor_id, accion, objetivo_id)
-           VALUES ($1,$2,'role.removed',$3)`,
-          [crypto.randomUUID(), actorId, userId],
-        );
+        await recordAdminAudit(client, actorId, { action: "role.removed", targetId: userId });
         await client.query("COMMIT");
         return { kind: "removed" as const };
       } catch (error) {

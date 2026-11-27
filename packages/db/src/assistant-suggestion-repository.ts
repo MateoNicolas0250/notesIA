@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from "pg";
+import { recordAdminAudit } from "./audit";
 
 export type AssistantSuggestionRow = {
   id: string;
@@ -9,13 +10,6 @@ export type AssistantSuggestionRow = {
 };
 
 const columns = `id, texto AS text, activa AS active, version, actualizado_en AS "updatedAt"`;
-
-async function audit(client: PoolClient, actorId: string, action: string, targetId: string) {
-  await client.query(
-    `INSERT INTO dominio.auditoria_admin (id, actor_id, accion, objetivo_id) VALUES ($1,$2,$3,$4)`,
-    [crypto.randomUUID(), actorId, action, targetId],
-  );
-}
 
 function isUniqueViolation(error: unknown) {
   return (error as { code?: string } | null)?.code === "23505";
@@ -63,7 +57,11 @@ export function createAssistantSuggestionRepository(pool: Pool) {
             [input.text, input.active],
           );
           const row = created.rows[0] as AssistantSuggestionRow;
-          await audit(client, actorId, "assistant_suggestion.created", row.id);
+          await recordAdminAudit(client, actorId, {
+            action: "assistant_suggestion.created",
+            targetId: row.id,
+            detail: { kind: "suggestion", text: row.text },
+          });
           return { kind: "created" as const, row };
         });
       } catch (error) {
@@ -93,7 +91,11 @@ export function createAssistantSuggestionRepository(pool: Pool) {
             if (exists.rowCount) return { kind: "version_conflict" as const };
             return { kind: "not_found" as const };
           }
-          await audit(client, actorId, "assistant_suggestion.updated", id);
+          await recordAdminAudit(client, actorId, {
+            action: "assistant_suggestion.updated",
+            targetId: id,
+            detail: { kind: "suggestion", text: row.text },
+          });
           return { kind: "updated" as const, row };
         });
       } catch (error) {
@@ -103,12 +105,17 @@ export function createAssistantSuggestionRepository(pool: Pool) {
     },
     async remove(actorId: string, id: string) {
       return inTransaction(async (client) => {
-        const removed = await client.query(
-          "DELETE FROM dominio.sugerencias_asistente WHERE id = $1",
+        const removed = await client.query<{ text: string }>(
+          "DELETE FROM dominio.sugerencias_asistente WHERE id = $1 RETURNING texto AS text",
           [id],
         );
-        if (!removed.rowCount) return false;
-        await audit(client, actorId, "assistant_suggestion.deleted", id);
+        const row = removed.rows[0];
+        if (!row) return false;
+        await recordAdminAudit(client, actorId, {
+          action: "assistant_suggestion.deleted",
+          targetId: id,
+          detail: { kind: "suggestion", text: row.text },
+        });
         return true;
       });
     },

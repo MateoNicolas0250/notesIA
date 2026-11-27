@@ -621,8 +621,8 @@ Las rutas de auth, admin, IA, consentimiento, exportación y eliminación tienen
 | Planificación | `revisiones_planificacion`, `planes`, `bloques_plan`, `trabajo_no_asignado`, `riesgos_plan`, `riesgos_actuales`, `planificacion_automatica` |
 | IA | `proveedores_ia`, `rutas_ia`, `uso_ia`, `transiciones_ia`, `sin_respuesta_ia`, `sesiones_asistente`, `sugerencias_asistente` |
 | Avisos | `bandeja_salida`, `notificaciones`, `dispositivos_push`, `envios_push`, `anuncios` |
-| Privacidad/soporte | `documentos_privacidad`, `consentimientos`, `solicitudes_eliminacion`, `auditoria_eliminaciones`, `reportes`, `historial_reportes` |
-| Operación | `claves_idempotencia`, `auditoria_admin`, `latido_procesos`, `configuracion_sistema` |
+| Privacidad/soporte | `documentos_privacidad`, `consentimientos`, `solicitudes_eliminacion`, `reportes`, `historial_reportes` |
+| Operación | `claves_idempotencia`, `auditoria`, `latido_procesos`, `configuracion_sistema` |
 | Racha | `dias_racha`, `progreso_descanso_racha` |
 
 ### 14.3 Restricciones destacadas

@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { recordAdminAudit } from "./audit";
 
 export type AiProviderName = "openai" | "anthropic" | "deepseek";
 export type AiUseCaseName =
@@ -263,12 +264,17 @@ export function createAiRepository(pool: Pool) {
       return result.rows[0] ?? null;
     },
     async recordTest(actorId: string, provider: AiProviderName) {
-      await pool.query(
-        `INSERT INTO dominio.auditoria_admin (id, actor_id, accion, objetivo_id)
-         SELECT $1,$2,'ai_route.tested',p.id
-         FROM dominio.proveedores_ia p WHERE p.proveedor = $3`,
-        [crypto.randomUUID(), actorId, provider],
+      const configured = await pool.query<{ id: string }>(
+        "SELECT id FROM dominio.proveedores_ia WHERE proveedor = $1",
+        [provider],
       );
+      const targetId = configured.rows[0]?.id;
+      if (targetId)
+        await recordAdminAudit(pool, actorId, {
+          action: "ai_route.tested",
+          targetId,
+          detail: { kind: "provider", provider },
+        });
     },
     async reconcileAbandoned(limit = 500) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 500)
@@ -430,11 +436,11 @@ export function createAiRepository(pool: Pool) {
             [id, provider, encryptedKey, enabled],
           );
         }
-        await client.query(
-          `INSERT INTO dominio.auditoria_admin (id, actor_id, accion, objetivo_id)
-           VALUES ($1,$2,'ai_provider.updated',$3)`,
-          [crypto.randomUUID(), actorId, id],
-        );
+        await recordAdminAudit(client, actorId, {
+          action: "ai_provider.updated",
+          targetId: id,
+          detail: { kind: "provider", provider },
+        });
         await client.query("COMMIT");
         return { id, provider, enabled };
       } catch (error) {
@@ -552,11 +558,11 @@ export function createAiRepository(pool: Pool) {
             alternate?.outputPriceUsdPerMillion ?? null,
           ],
         );
-        await client.query(
-          `INSERT INTO dominio.auditoria_admin (id, actor_id, accion, objetivo_id)
-           VALUES ($1,$2,'ai_route.updated',$3)`,
-          [crypto.randomUUID(), actorId, provider.rows[0].id],
-        );
+        await recordAdminAudit(client, actorId, {
+          action: "ai_route.updated",
+          targetId: provider.rows[0].id,
+          detail: { kind: "provider", provider: route.provider },
+        });
         await client.query("COMMIT");
         return true;
       } catch (error) {

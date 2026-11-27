@@ -35,9 +35,9 @@ async function audit(
   at: Date,
 ) {
   await client.query(
-    `INSERT INTO dominio.auditoria_eliminaciones
-      (id, sujeto_hash, accion, registrada_en, expira_en)
-     VALUES ($1,$2,$3,$4,$4::timestamptz + $5::integer * interval '1 day')`,
+    `INSERT INTO dominio.auditoria
+      (id, categoria, sujeto_hash, accion, registrado_en, expira_en)
+     VALUES ($1,'deletion',$2,$3,$4,$4::timestamptz + $5::integer * interval '1 day')`,
     [crypto.randomUUID(), subjectHash(policy, userId), action, at, policy.auditRetentionDays],
   );
 }

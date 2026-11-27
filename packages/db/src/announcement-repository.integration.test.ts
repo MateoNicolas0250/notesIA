@@ -62,11 +62,13 @@ test("un aviso a un estudiante queda en su historial, encola el push y se audita
   expect(notice.rows).toHaveLength(1);
   expect(notice.rows[0]?.pushes).toBe(1);
   const audit = await pool.query(
-    `SELECT 1 FROM dominio.auditoria_admin
-     WHERE actor_id = $1 AND accion = 'announcement.sent' AND objetivo_id = $2`,
+    `SELECT detalle FROM dominio.auditoria
+     WHERE categoria = 'admin' AND actor_id = $1 AND accion = 'announcement.sent'
+       AND objetivo_id = $2`,
     [adminId, id],
   );
-  expect(audit.rowCount).toBe(1);
+  // El aviso se queda en su tabla: la auditoría no copia su contenido.
+  expect(audit.rows).toEqual([{ detalle: null }]);
 
   // Reintento con el mismo id: no duplica; con otro texto, se rechaza.
   expect((await announcements.send(adminId, input)).kind).toBe("sent");

@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { Pool } from "pg";
+import { createAdminRepository } from "./admin-repository";
 import { createAssistantSuggestionRepository } from "./assistant-suggestion-repository";
 
 const source = process.env.DATABASE_URL;
@@ -13,8 +14,16 @@ if (
 
 const pool = new Pool({ connectionString: source, max: 2 });
 const suggestions = createAssistantSuggestionRepository(pool);
+const panel = createAdminRepository(pool, "suggestion-test-secret");
 const adminId = crypto.randomUUID();
 const text = `Prueba de sugerencia ${crypto.randomUUID().slice(0, 8)}`;
+const editedText = `${text} editada`;
+
+/** Lo que la pantalla de auditoría muestra como afectado en las filas de esta prueba. */
+async function shownSuggestions() {
+  const rows = await panel.listAudit(null);
+  return rows.filter((row) => row.actorId === adminId).map((row) => row.suggestion);
+}
 
 afterAll(async () => {
   await pool.query(
@@ -40,24 +49,30 @@ test("la app recibe 3 sugerencias activas al azar y el panel las gestiona con au
   for (let round = 0; round < 5; round++) expect(await suggestions.random(50)).not.toContain(text);
 
   const updated = await suggestions.update(adminId, created.row.id, {
-    text,
+    text: editedText,
     active: true,
     version: created.row.version,
   });
   expect(updated).toMatchObject({ kind: "updated", row: { active: true, version: 2 } });
+  // Mientras exista, la pantalla muestra su texto vigente.
+  expect(await shownSuggestions()).toEqual([editedText, editedText]);
   expect(
     await suggestions.update(adminId, created.row.id, { text, active: false, version: 1 }),
   ).toEqual({ kind: "version_conflict" });
-  expect(await suggestions.random(100)).toContain(text);
+  expect(await suggestions.random(100)).toContain(editedText);
 
   expect(await suggestions.remove(adminId, created.row.id)).toBe(true);
-  const audit = await pool.query<{ accion: string }>(
-    "SELECT accion FROM dominio.auditoria_admin WHERE actor_id = $1 ORDER BY registrado_en",
+  // Al borrarla, la pantalla dice que ya no existe.
+  expect(await shownSuggestions()).toEqual([null, null, null]);
+  // Cada fila guarda el texto que tenía al escribirse.
+  const audit = await pool.query<{ accion: string; detalle: unknown }>(
+    "SELECT accion, detalle FROM dominio.auditoria WHERE actor_id = $1 ORDER BY registrado_en",
     [adminId],
   );
-  expect(audit.rows.map((row) => row.accion)).toEqual([
-    "assistant_suggestion.created",
-    "assistant_suggestion.updated",
-    "assistant_suggestion.deleted",
+  const detail = (value: string) => ({ kind: "suggestion", text: value });
+  expect(audit.rows).toEqual([
+    { accion: "assistant_suggestion.created", detalle: detail(text) },
+    { accion: "assistant_suggestion.updated", detalle: detail(editedText) },
+    { accion: "assistant_suggestion.deleted", detalle: detail(editedText) },
   ]);
 });

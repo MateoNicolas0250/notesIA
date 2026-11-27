@@ -249,10 +249,10 @@ test("route updates can remove the alternate and retain an admin audit event", a
     }),
   ).toBe(true);
   expect((await repository.route("extract_activity"))?.alternate).toBeNull();
-  const audit = await seed.query<{ count: number }>(
-    `SELECT count(*)::integer AS count FROM dominio.auditoria_admin
-     WHERE actor_id = $1 AND accion = 'ai_route.updated'`,
+  const audit = await seed.query<{ detalle: unknown }>(
+    `SELECT detalle FROM dominio.auditoria
+     WHERE categoria = 'admin' AND actor_id = $1 AND accion = 'ai_route.updated'`,
     [userId],
   );
-  expect(audit.rows[0]?.count).toBe(1);
+  expect(audit.rows).toEqual([{ detalle: { kind: "provider", provider: "openai" } }]);
 });

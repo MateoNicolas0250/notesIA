@@ -1,6 +1,6 @@
 # Reducir la base de datos de 51 a 22 tablas
 Rama `feature/reducir-bd-21` · entrega `ask-on-risk`, todo se acumula en esta rama y pasa junto a `main` al final (L18) · pronóstico 11 000–16 000 líneas cambiadas · pruebas: `bun run test` y las de cada app.
-Estado: T0 terminada y verificada (L15, L16); sigue T1.
+Estado: T0 y T1 verificadas y guardadas (L15–L21); sigue T2.
 
 ## Specs
 - **S1** Motivo: «Me acaban de decir que toca hacer más pequeña la bd»; «dicen que hay demasiadas tablas, que está muy grande la bd».
@@ -24,8 +24,8 @@ Estado: T0 terminada y verificada (L15, L16); sigue T1.
 
 ## Tasks
 Cada tarea incluye migración (desde 0067), traspaso, pruebas, contratos y documentación, y deja build y pruebas en verde. Ruta: por decidir. «quedan» = tablas al terminar.
-- [x] **T0** Prueba de migración con datos + quitar `verificaciones` · quedan 50 · S4, S7 · bajo · delegada (contexto largo) · commit pendiente
-- [ ] **T1** Primero endurecer la prueba de datos (A1, L16); luego `auditoria` única (copiar detalle) · 49 · S4, S5 · alto
+- [x] **T0** Prueba de migración con datos + quitar `verificaciones` · quedan 50 · S4, S7 · bajo · delegada (contexto largo) · commit `eb3fb0c`
+- [x] **T1** Primero endurecer la prueba de datos (A1, L16); luego `auditoria` única (copiar detalle) · 49 · S4, S5 · alto · delegada (contexto largo)
 - [ ] **T2** Racha y cursor · 47 · S6 · medio
 - [ ] **T3** Excepciones, ventanas y series · 44 · S6, S8 · medio
 - [ ] **T4** Historial y tiempo registrado · 42 · S6, S8 · alto
@@ -59,3 +59,6 @@ Orden obligatorio: T1 antes de T5 y T10; T2 antes de T4.
 - **L16** Verificador independiente (riesgo alto, ítem 1; RDD apagado): sin bloqueantes. 178 pasan y 2 fallan, igual que en `76c3590`: `risk-reassessment.integration.test.ts:95` y `plans.integration.test.ts:878`; revisarlos en T6. Lint, typecheck, contratos, builds de API, worker y panel, restauración, móvil 27/27 y panel 4/4 pasan. Avisos: **A1** la semilla deja 38 de 424 columnas en NULL y 13 en su valor por defecto, y no detecta perder esos datos ni reiniciar la secuencia de orden: corregir al empezar T1, con valores reales, comprobación por columna y excepciones explícitas. A2 faltan pruebas del `lock` y de filas a punto de vencer. A3 la guarda puede omitir filas con `repeatable read`. A4 `typecheck` no incluye `packages/db/scripts`. A6 respaldar antes de producción. Sin verificar: PostgreSQL 16, CI, e2e, Android, build móvil.
 - **L17** Pendiente: estrategia de entrega (todo en la rama hasta el final, o integrar cada parte en `main`) antes del primer commit.
 - **L18** (2026-11-26) «no entiendo, todo a main supongo». Supuesto explicado al usuario: se hacen commits locales en la rama y todo pasa junto a `main` cuando esté terminado y probado. Push, merge y producción requieren pedirlo antes.
+- **L19** T1 (escritor): `0068_unir_auditoria.sql` y `packages/db/src/audit.ts`; quedan 49 tablas. A1 de L16 atendido (campo `relocated` en el caso de datos). Informa 13/13 en la prueba de datos (repetida por la sesión principal), 178 correctas y los 2 fallos conocidos. Para T5: las sugerencias de auditoría aún se leen de su tabla (`detalle` guarda el texto de acciones nuevas); decidir qué mostrar al retirarla. Verificación independiente en curso.
+- **L20** Riesgo: `iniciar-notesia-local.sh` (línea 107) ejecuta `db:migrate:local`. Con la carpeta del usuario en esta rama, arrancar aplicaría migraciones destructivas a `notesia_dev`. Avisado el usuario. Tras verificar y guardar T1: devolver su carpeta a `main` y seguir en un worktree aparte (actualizar la ruta `REPO` del ejecutor aislado).
+- **L21** Verificador independiente de T1: sin bloqueantes. Filas y permisos conservados, reversión igual al esquema de 0067, pantalla de auditoría igual (comparada en el repositorio, no por HTTP), 426 de 427 columnas protegidas (3 excepciones documentadas; la restante es generada), 178 correctas y los 2 fallos conocidos. **Antes de producción:** (1) forzar o comprobar `read committed`: con `repeatable read` 0068 puede perder sin aviso una fila confirmada mientras espera el bloqueo (igual que A3 de 0067); (2) detener o actualizar juntos API y worker al migrar; (3) respaldo previo. Avisos menores: el CHECK de `detalle` solo valida `kind` y un documento mal formado rompería `listAudit`; la reversión pierde el texto histórico de sugerencias editadas; la prueba de datos no detecta reducir precisión o truncar textos largos, ni la falta del bloqueo en la auditoría de eliminación; `MODELO_ER.drawio` desactualizado.
