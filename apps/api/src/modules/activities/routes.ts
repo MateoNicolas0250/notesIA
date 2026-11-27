@@ -16,13 +16,11 @@ import {
   activityTransitionSchema,
   activityUpdateSchema,
   type Problem,
-  streakSchema,
   versionSchema,
 } from "@notesia/contracts";
 import type { ActivityRepository, ProfileRepository } from "@notesia/db";
 import {
   calendarRangeForDate,
-  computeStreak,
   localDayBounds,
   shiftLocalDate,
   todayInTimeZone,
@@ -194,7 +192,7 @@ export function registerActivityRoutes(app: Hono, dependencies: Dependencies) {
     const week = calendarRangeForDate(day, "week");
     const weekDays = Array.from({ length: 7 }, (_, index) => shiftLocalDate(week.from, index));
 
-    const [counts, weekRows, streakDays, kindRows] = await Promise.all([
+    const [counts, weekRows, kindRows] = await Promise.all([
       dependencies.activities.summary(
         session.user.id,
         { startsAt: startOf(day), endsAt: startOf(shiftLocalDate(day, 1)) },
@@ -204,7 +202,6 @@ export function registerActivityRoutes(app: Hono, dependencies: Dependencies) {
         startsAt: startOf(week.from),
         endsAt: startOf(week.through),
       }),
-      dependencies.activities.streakDays(session.user.id),
       dependencies.activities.kindProgress(session.user.id),
     ]);
     const categories = (["academic", "personal", "daily"] as const).map((category) => ({
@@ -243,31 +240,6 @@ export function registerActivityRoutes(app: Hono, dependencies: Dependencies) {
         ...counts,
         week: { ...week, due, completedDue, days: [...days.values()] },
         categories,
-        streakDays: computeStreak(streakDays.done, day, streakDays.rest).current,
-      }),
-    );
-  });
-
-  app.get("/v1/streak", async (c) => {
-    const session = await dependencies.getSession(c.req.raw.headers);
-    if (!session) return error(401, "AUTH_REQUIRED", "Inicia sesión para continuar.");
-    const profile = await dependencies.profiles.get(session.user.id);
-    if (!profile) return error(404, "PROFILE_NOT_FOUND", "Perfil no disponible.");
-    const today = todayInTimeZone(new Date().toISOString(), profile.timeZone);
-    const bounds = localDayBounds(today, profile.timeZone);
-    const [days, hasTask] = await Promise.all([
-      dependencies.activities.streakDays(session.user.id),
-      dependencies.activities.hasTaskDueOnDay(
-        session.user.id,
-        today,
-        new Date(bounds.startsAt),
-        new Date(bounds.endsAt),
-      ),
-    ]);
-    return c.json(
-      streakSchema.parse({
-        today,
-        ...computeStreak(days.done, today, days.rest, !hasTask),
       }),
     );
   });

@@ -25,15 +25,23 @@ test("borra avisos leídos viejos y los muy viejos, y conserva los recientes", a
        VALUES ($1, 'Prueba limpieza', $2, true)`,
       [userId, `cleanup-${userId}@example.test`],
     );
+    const activityId = crypto.randomUUID();
+    await client.query(
+      `INSERT INTO dominio.actividades (id, usuario_id, tipo, titulo, prioridad)
+       VALUES ($1, $2, 'academic_task', 'Informe', 'medium')`,
+      [activityId, userId],
+    );
     let count = 0;
     const notice = async (daysAgo: number, read: boolean) => {
       const id = crypto.randomUUID();
       await client.query(
-        `INSERT INTO dominio.notificaciones (id, usuario_id, tipo, referencia_en, creada_en, leida_en)
-         VALUES ($1, $2, 'streak_at_risk', now() - make_interval(days => $3, mins => $5),
+        `INSERT INTO dominio.notificaciones
+           (id, usuario_id, tipo, actividad_id, referencia_en, creada_en, leida_en)
+         VALUES ($1, $2, 'deadline_reminder', $6,
+           now() - make_interval(days => $3, mins => $5),
            now() - make_interval(days => $3),
            CASE WHEN $4 THEN now() - make_interval(days => $3) END)`,
-        [id, userId, daysAgo, read, ++count],
+        [id, userId, daysAgo, read, ++count, activityId],
       );
       return id;
     };

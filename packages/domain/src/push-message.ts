@@ -3,7 +3,6 @@ export type PushNotificationType =
   | "deadline_reminder"
   | "block_reminder"
   | "risk_alert"
-  | "streak_at_risk"
   | "report_updated"
   | "announcement";
 
@@ -73,11 +72,6 @@ export function pushMessage(input: PushMessageInput): { title: string; body: str
       return {
         title: "Tarea en riesgo",
         body: `${activity} podría no terminarse a tiempo. Revisa tu plan`,
-      };
-    case "streak_at_risk":
-      return {
-        title: "🔥 Tu racha está en peligro",
-        body: "Hoy vence una tarea. Completa alguna para no perder tu racha",
       };
     case "report_updated":
       return {

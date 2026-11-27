@@ -616,11 +616,14 @@ test("only an administrator can publish documents and each action is audited", a
     headers: { cookie: adminCookie },
   });
   expect(detail.status).toBe(200);
-  expect(await detail.json()).toMatchObject({
-    id: targetId,
-    email: targetEmail,
-    suspendedAt: null,
-    counts: { activities: 0, streakDays: 0 },
+  const detailBody = (await detail.json()) as { counts: Record<string, number> };
+  expect(detailBody).toMatchObject({ id: targetId, email: targetEmail, suspendedAt: null });
+  expect(detailBody.counts).toEqual({
+    activities: 0,
+    completedActivities: 0,
+    commitments: 0,
+    studyHours: 0,
+    pushDevices: 0,
   });
   // A un administrador no se lo suspende: primero hay que quitarle el rol.
   await seed.query(
@@ -1135,6 +1138,34 @@ test("only an administrator can publish documents and each action is audited", a
     data: Record<string, Array<Record<string, unknown>>>;
   };
   expect(exportBody.format).toBe("notesia-export-v1");
+  expect(Object.keys(exportBody.data)).toEqual([
+    "account",
+    "roles",
+    "profile",
+    "preferences",
+    "notificationPreferences",
+    "activitySeries",
+    "activities",
+    "activityHistory",
+    "subtasks",
+    "calendarEvents",
+    "assistantSessions",
+    "reports",
+    "availabilityRules",
+    "availabilityExceptions",
+    "exceptionWindows",
+    "plans",
+    "planBlocks",
+    "unscheduledWork",
+    "planRisks",
+    "currentRisks",
+    "timeEntries",
+    "notifications",
+    "pushDevices",
+    "deletionRequest",
+    "consents",
+    "aiUsage",
+  ]);
   expect(exportBody.data.account).toMatchObject([{ email: adminEmail }]);
   expect(exportBody.data.roles).toMatchObject([{ role: "admin" }]);
   expect(exportBody.data.notificationPreferences).toMatchObject([{ deadlineLeadMinutes: 120 }]);

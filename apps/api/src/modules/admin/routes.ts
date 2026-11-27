@@ -51,7 +51,6 @@ import type {
   AssistantSuggestionRepository,
   ReportRepository,
 } from "@notesia/db";
-import { computeStreak, todayInTimeZone } from "@notesia/domain";
 import { evaluateHealthAlerts, type HealthAlertPolicy } from "@notesia/observability";
 import type { Hono } from "hono";
 import { z } from "zod";
@@ -611,9 +610,6 @@ export function registerAdminRoutes(app: Hono, dependencies: Dependencies) {
     if (!userId.success) return error(404, "NOT_FOUND", "Cuenta no encontrada.");
     const row = await dependencies.admin.userDetail(userId.data);
     if (!row) return error(404, "NOT_FOUND", "Cuenta no encontrada.");
-    const today = row.timeZone
-      ? todayInTimeZone(new Date().toISOString(), row.timeZone)
-      : new Date().toISOString().slice(0, 10);
     return c.json(
       adminUserDetailSchema.parse({
         id: row.id,
@@ -640,7 +636,6 @@ export function registerAdminRoutes(app: Hono, dependencies: Dependencies) {
           commitments: row.commitments,
           studyHours: row.studyHours,
           pushDevices: row.pushDevices,
-          streakDays: computeStreak(row.streakDays, today, row.streakRestDays).current,
         },
         deletionRequestedAt: row.deletionRequestedAt?.toISOString() ?? null,
       }),

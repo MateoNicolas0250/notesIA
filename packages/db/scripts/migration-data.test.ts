@@ -10,6 +10,7 @@ import { applyPendingMigrations, readAppliedMigrations, withTemporaryDatabase } 
 const BASELINE = "0066_cursor_descanso_racha.sql";
 const DROP_VERIFICATIONS = "0067_quitar_verificaciones.sql";
 const UNIFY_AUDIT = "0068_unir_auditoria.sql";
+const DROP_STREAK = "0069_quitar_racha.sql";
 const OLD_AUDIT_TABLES = ["dominio.auditoria_admin", "dominio.auditoria_eliminaciones"];
 const TIMEOUT_MS = 60_000;
 const REFUSAL_0067 = "0067 refused: autenticacion.verificaciones has unexpired rows";
@@ -54,6 +55,12 @@ const quote = (name: string) =>
     .map((part) => `"${part}"`)
     .join(".");
 
+/** Condición que deja fuera las filas de `table` que alguna tarea borra a propósito. */
+const keptRows = (table: string) =>
+  ["true", ...migrationDataCases.flatMap(({ deletedRows = {} }) => deletedRows[table] ?? [])]
+    .map((condition) => (condition === "true" ? condition : `(${condition}) is not true`))
+    .join(" and ");
+
 const sortRows = (rows: Snapshot[string]["rows"]) =>
   rows.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 
@@ -71,9 +78,10 @@ async function columnsByTable(db: Client) {
 
 /**
  * Foto de los datos. Con `like`, solo las tablas y columnas de esa foto que sigan existiendo,
- * para que las columnas nuevas no cuenten y las que falten se noten al comparar.
+ * para que las columnas nuevas no cuenten y las que falten se noten al comparar. `filter`
+ * limita las filas; la foto posterior a migrar nunca lo usa, para que lo que sobre se note.
  */
-async function snapshot(db: Client, like?: Snapshot) {
+async function snapshot(db: Client, like?: Snapshot, filter?: (table: string) => string) {
   const existing = await columnsByTable(db);
   const result: Snapshot = {};
   for (const table of like ? Object.keys(like) : existing.keys()) {
@@ -82,7 +90,8 @@ async function snapshot(db: Client, like?: Snapshot) {
     const columns = like?.[table]?.columns.filter((column) => current.includes(column)) ?? current;
     const rows = await db.query<{ row: Snapshot[string]["rows"][number] }>(
       `select to_jsonb(t) as row
-       from (select ${columns.map(quote).join(", ")} from ${quote(table)}) t`,
+       from (select ${columns.map(quote).join(", ")} from ${quote(table)}
+         where ${filter?.(table) ?? "true"}) t`,
     );
     result[table] = { columns, rows: sortRows(rows.rows.map(({ row }) => row)) };
   }
@@ -138,7 +147,10 @@ async function columnsWithoutDistinctValue(db: Client, tables: Snapshot) {
         : fallback
           ? `to_jsonb(${name}) <> to_jsonb((${fallback})::${type})`
           : `${name} is not null`;
-      const found = await db.query(`select 1 from ${quote(table)} where ${distinct} limit 1`);
+      // Una fila que se va a borrar a propósito no demuestra que la columna se conserve.
+      const found = await db.query(
+        `select 1 from ${quote(table)} where (${distinct}) and ${keptRows(table)} limit 1`,
+      );
       if (!found.rowCount) result.push(`${table}.${column}`);
     }
   }
@@ -288,7 +300,7 @@ test(
   "aplicar lo pendiente conserva los datos de todo lo que se queda",
   () =>
     withSeededBaseline(async (db) => {
-      const expected = await snapshot(db);
+      const expected = await snapshot(db, undefined, keptRows);
       removeDeclared(expected, droppedItems());
       await migrate(db);
       const actual = await snapshot(db, expected);
@@ -523,6 +535,185 @@ test(
       const unified = await db.query("select to_regclass('dominio.auditoria') as table");
       expect(unified.rows[0]?.table).toBeNull();
       expect((await readAppliedMigrations(db)).has(UNIFY_AUDIT)).toBe(false);
+    }),
+  TIMEOUT_MS,
+);
+
+/** Triggers y funciones propios del esquema (sin los de extensiones ni los internos). */
+async function databaseRoutines(db: Client) {
+  const result = await db.query<{ name: string }>(
+    `select 'trigger ' || t.tgname || ' on ' || t.tgrelid::regclass as name
+     from pg_trigger t where not t.tgisinternal
+     union all
+     select 'function ' || p.oid::regprocedure from pg_proc p
+     join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname in ('autenticacion', 'dominio', 'public')
+       and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')
+     order by 1`,
+  );
+  return result.rows.map((row) => row.name);
+}
+
+test(
+  "0069 quita el trigger y la función de la racha y ningún otro",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, UNIFY_AUDIT);
+      const before = await databaseRoutines(db);
+      await migrate(db, DROP_STREAK);
+      const after = await databaseRoutines(db);
+      expect({
+        removed: before.filter((name) => !after.includes(name)),
+        added: after.filter((name) => !before.includes(name)),
+      }).toEqual({
+        removed: [
+          "function dominio.registrar_dia_racha()",
+          "trigger actividades_dia_racha on dominio.actividades",
+        ],
+        added: [],
+      });
+    }),
+  TIMEOUT_MS,
+);
+
+const SEEDED_USER = "a0000000-0000-4000-8000-000000000001";
+const SEEDED_ACTIVITY = "b1000000-0000-4000-8000-000000000001";
+const SEEDED_PLAN = "b7000000-0000-4000-8000-000000000002";
+/** Un valor válido por cada columna de referencia de un aviso. */
+const NOTICE_REFERENCES: Record<string, unknown> = {
+  evento_salida_id: null,
+  plan_id: SEEDED_PLAN,
+  actividad_id: SEEDED_ACTIVITY,
+  bloque_id: "b8000000-0000-4000-8000-000000000001",
+  referencia_en: "2030-01-01T00:00:00Z",
+  reporte_id: "c0000000-0000-4000-8000-000000000002",
+  anuncio_id: "c2000000-0000-4000-8000-0000000000c1",
+};
+/** Columnas que lleva cada tipo de aviso válido. */
+const NOTICE_SHAPES: Record<string, string[]> = {
+  plan_applied: ["evento_salida_id", "plan_id"],
+  deadline_reminder: ["actividad_id", "referencia_en"],
+  block_reminder: ["plan_id", "actividad_id", "bloque_id", "referencia_en"],
+  risk_alert: ["plan_id", "actividad_id"],
+  report_updated: ["reporte_id"],
+  announcement: ["anuncio_id"],
+  streak_at_risk: ["referencia_en"],
+  unknown_type: [],
+};
+
+/**
+ * Cada tipo con su forma y con cada columna de más o de menos, insertado como la aplicación.
+ * Devuelve el SQLSTATE de cada intento, o "accepted"; no deja ninguna fila.
+ */
+async function noticeShapeOutcomes(db: Client) {
+  const outcomes: Record<string, string | undefined> = {};
+  for (const [type, shape] of Object.entries(NOTICE_SHAPES))
+    for (const toggled of [null, ...Object.keys(NOTICE_REFERENCES)]) {
+      const columns = Object.keys(NOTICE_REFERENCES).filter(
+        (column) => shape.includes(column) !== (column === toggled),
+      );
+      const values = [
+        crypto.randomUUID(),
+        SEEDED_USER,
+        type,
+        ...columns.map((column) => NOTICE_REFERENCES[column]),
+      ];
+      const names = ["id", "usuario_id", "tipo", ...columns];
+      await db.query("BEGIN");
+      try {
+        await db.query("SET LOCAL ROLE notesia_app");
+        await db.query(
+          `insert into dominio.notificaciones (${names.join(", ")})
+           values (${names.map((_, index) => `$${index + 1}`).join(", ")})`,
+          values,
+        );
+        outcomes[`${type} ${toggled ?? ""}`.trim()] = "accepted";
+      } catch (error) {
+        outcomes[`${type} ${toggled ?? ""}`.trim()] = (error as { code?: string }).code;
+      } finally {
+        await db.query("ROLLBACK");
+      }
+    }
+  return outcomes;
+}
+
+test(
+  "0069 deja de admitir avisos de racha y exige a los demás la misma forma que antes",
+  () =>
+    withSeededBaseline(async (db) => {
+      // Un anuncio sin avisos y el evento de la bandeja, para que las formas válidas entren.
+      await db.query(
+        `insert into dominio.anuncios (id, titulo, cuerpo)
+         values ($1, 'Anuncio sin avisos', 'Sintético')`,
+        [NOTICE_REFERENCES.anuncio_id],
+      );
+      const event = await db.query<{ id: string }>("select id from dominio.bandeja_salida");
+      NOTICE_REFERENCES.evento_salida_id = event.rows[0]?.id;
+      await db.query("delete from dominio.notificaciones where tipo = 'plan_applied'");
+      await migrate(db, UNIFY_AUDIT);
+      const before = await noticeShapeOutcomes(db);
+      for (const type of Object.keys(NOTICE_SHAPES).filter((name) => name !== "unknown_type"))
+        expect({ type, outcome: before[type] }).toEqual({ type, outcome: "accepted" });
+      await migrate(db, DROP_STREAK);
+      const rejected = Object.keys(before)
+        .filter((name) => name.startsWith("streak_at_risk"))
+        .map((name) => [name, "23514"]);
+      expect(await noticeShapeOutcomes(db)).toEqual({
+        ...before,
+        ...Object.fromEntries(rejected),
+      });
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0069 espera a quien esté creando un aviso de racha y también lo borra",
+  () =>
+    withSeededBaseline(async (db) => {
+      const outcome = await migrateDuringWrite(db, DROP_STREAK, (writer) =>
+        writer.query(
+          `insert into dominio.notificaciones (id, usuario_id, tipo, referencia_en)
+           values ($1, $2, 'streak_at_risk', '2030-01-02T00:00:00Z')`,
+          ["c3000000-0000-4000-8000-0000000000c2", SEEDED_USER],
+        ),
+      );
+      const left = await db.query(
+        "select 1 from dominio.notificaciones where tipo = 'streak_at_risk'",
+      );
+      expect({ outcome, left: left.rowCount }).toEqual({ outcome: "migrated", left: 0 });
+    }),
+  TIMEOUT_MS,
+);
+
+const STREAK_TABLES = ["dominio.dias_racha", "dominio.progreso_descanso_racha"];
+
+/** Todo lo que debe recuperar la reversión de 0069: estructura, permisos, función y trigger. */
+async function streakSchemaState(db: Client) {
+  const tables = [];
+  for (const table of [...STREAK_TABLES, "dominio.notificaciones"])
+    tables.push(await tableStructure(db, table));
+  const routine = await db.query(
+    `select pg_get_functiondef(p.oid) as definition, pg_get_userbyid(p.proowner) as owner,
+       p.proacl::text as grants
+     from pg_proc p where p.oid = to_regprocedure('dominio.registrar_dia_racha()')`,
+  );
+  const trigger = await db.query(
+    `select pg_get_triggerdef(oid) as definition from pg_trigger
+     where tgname = 'actividades_dia_racha'`,
+  );
+  return { tables, routine: routine.rows[0], trigger: trigger.rows[0] };
+}
+
+test(
+  "la reversión de 0069 recupera las tablas de racha, sus restricciones, permisos y trigger",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, UNIFY_AUDIT);
+      const original = await streakSchemaState(db);
+      await migrate(db, DROP_STREAK);
+      await db.query(rollbackSql(DROP_STREAK));
+      expect(await streakSchemaState(db)).toEqual(original);
+      expect((await readAppliedMigrations(db)).has(DROP_STREAK)).toBe(false);
     }),
   TIMEOUT_MS,
 );

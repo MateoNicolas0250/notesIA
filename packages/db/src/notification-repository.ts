@@ -7,7 +7,6 @@ type Notification = {
     | "deadline_reminder"
     | "block_reminder"
     | "risk_alert"
-    | "streak_at_risk"
     | "report_updated"
     | "announcement";
   planId: string | null;

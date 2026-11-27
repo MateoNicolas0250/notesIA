@@ -47,12 +47,7 @@ const activityKeys = (id: string) => [
 ];
 
 const refreshActivity = (queryClient: ReturnType<typeof useQueryClient>, id: string) => {
-  for (const key of [
-    ...activityKeys(id),
-    ["activity-summary"],
-    ["activity-history", id],
-    ["streak"],
-  ])
+  for (const key of [...activityKeys(id), ["activity-summary"], ["activity-history", id]])
     void queryClient.invalidateQueries({ queryKey: key });
 };
 
@@ -242,7 +237,7 @@ export function TaskMenu({
         <Dialog.Content>
           <Text>
             La tarea y sus subtareas se eliminan y deja de aparecer en tu plan. Si ya la habías
-            completado, sigue contando en tu progreso y tu racha. Esto no se puede deshacer.
+            completado, sigue contando en tu progreso. Esto no se puede deshacer.
           </Text>
         </Dialog.Content>
         <Dialog.Actions>

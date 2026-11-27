@@ -19,6 +19,13 @@ export type MigrationDataCase = {
    */
   relocated?: Record<string, string>;
   /**
+   * Filas que la tarea borra a propósito: por tabla ("esquema.tabla"), la condición SQL (sobre
+   * la base de 0066 con las semillas) que las identifica. No cuentan como datos conservados ni
+   * como prueba de que una columna se conserva. Cada tabla afectada se declara, también las que
+   * pierden filas en cascada.
+   */
+  deletedRows?: Record<string, string>;
+  /**
    * Cambios intencionados sobre datos que se quedan: ajusta `expected` (filas previas). Si la
    * migración añade filas o renombra una tabla, refléjalo aquí; las filas nuevas se pueden
    * apartar de `actual` y comprobar en `verify`.
@@ -84,6 +91,25 @@ export const migrationDataCases: MigrationDataCase[] = [
         { id: "06", detalle: provider("anthropic") },
         { id: "07", detalle: { kind: "suggestion", text: "Sugerencia sintética del panel" } },
       ]);
+    },
+  },
+  {
+    name: "T2: se retira la racha",
+    // Otro aviso de racha, ya leído y de otra cuenta, y un envío push pendiente de un aviso de
+    // racha: también deben desaparecer.
+    seed: `
+      insert into dominio.notificaciones (id, usuario_id, tipo, referencia_en, leida_en) values
+        ('c3000000-0000-4000-8000-0000000000b1', 'a0000000-0000-4000-8000-000000000002',
+         'streak_at_risk', '2026-01-09T05:00:00Z', '2026-01-09T06:00:00Z');
+      insert into dominio.envios_push (id, usuario_id, dispositivo_id, notificacion_id) values
+        ('c5000000-0000-4000-8000-0000000000b1', 'a0000000-0000-4000-8000-000000000001',
+         'c4000000-0000-4000-8000-000000000001', 'c3000000-0000-4000-8000-000000000005');
+    `,
+    removes: ["dominio.dias_racha", "dominio.progreso_descanso_racha"],
+    deletedRows: {
+      "dominio.notificaciones": "tipo = 'streak_at_risk'",
+      "dominio.envios_push": `notificacion_id in (
+        select id from dominio.notificaciones where tipo = 'streak_at_risk')`,
     },
   },
 ];

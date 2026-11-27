@@ -45,7 +45,6 @@ import { ProfileScreen } from "@/features/profile/ProfileScreen";
 import { ProgressScreen } from "@/features/progress/ProgressScreen";
 import { ReportFormScreen } from "@/features/reports/ReportFormScreen";
 import { ReportsScreen } from "@/features/reports/ReportsScreen";
-import { StreakCelebration } from "@/features/streak/StreakCelebration";
 import { FloatingNavBar, type MainTab } from "@/navigation/FloatingNavBar";
 import { flushPendingNavigation, navigationRef } from "@/navigation/navigation-ref";
 import type { RootStackParamList, TabParams } from "@/navigation/types";
@@ -218,7 +217,6 @@ function Main() {
           >
             <TimeZoneSync />
             <PushPermissionPrompt />
-            <StreakCelebration />
             <Stack.Navigator
               screenOptions={{
                 headerShown: false,

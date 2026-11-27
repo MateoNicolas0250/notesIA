@@ -135,32 +135,6 @@ export function createActivityRepository(pool: Pool) {
         .groupBy(activities.kind);
     },
 
-    /** Días locales ganados o de descanso desde la primera tarea completada. */
-    async streakDays(userId: string) {
-      const rows = await db.execute<{ day: string; isRest: boolean }>(
-        sql`SELECT fecha::text AS day, es_descanso AS "isRest"
-            FROM dominio.dias_racha WHERE usuario_id = ${userId}`,
-      );
-      return {
-        done: rows.rows.filter((row) => !row.isRest).map((row) => row.day),
-        rest: rows.rows.filter((row) => row.isRest).map((row) => row.day),
-      };
-    },
-
-    async hasTaskDueOnDay(userId: string, day: string, dayStart: Date, dayEnd: Date) {
-      const rows = await db.execute<{ available: boolean }>(
-        sql`SELECT EXISTS (
-          SELECT 1 FROM dominio.actividades a
-          WHERE a.usuario_id = ${userId} AND a.estado IN ('backlog','planned','in_progress')
-            AND a.eliminado_en IS NULL AND a.archivado_en IS NULL
-            AND a.fecha_limite >= ${dayStart} AND a.fecha_limite < ${dayEnd}
-            AND (a.inicio_minimo IS NULL OR a.inicio_minimo < ${dayEnd})
-            AND (a.ocurre_el IS NULL OR a.ocurre_el <= ${day}::date)
-        ) AS available`,
-      );
-      return rows.rows[0]?.available ?? false;
-    },
-
     async listForPlanning(userId: string) {
       return db
         .select()

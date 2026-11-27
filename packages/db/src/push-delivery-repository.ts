@@ -69,8 +69,7 @@ export function createPushDeliveryRepository(pool: Pool, cipher: PushTokenCipher
            announcement.titulo AS "announcementTitle", announcement.cuerpo AS "announcementBody",
            -- Ya no sirve avisar: pasó lo que anunciaba o el aviso es de otro día.
            (n.creada_en < now() - interval '1 day'
-             OR (n.tipo IN ('deadline_reminder', 'block_reminder') AND n.referencia_en <= now())
-             OR (n.tipo = 'streak_at_risk' AND n.referencia_en + interval '1 day' <= now()))
+             OR (n.tipo IN ('deadline_reminder', 'block_reminder') AND n.referencia_en <= now()))
              AS stale,
            c.intentos AS attempts, c.traza_id AS "traceId",
            c.span_origen_id AS "sourceSpanId"

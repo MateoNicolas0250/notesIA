@@ -71,3 +71,15 @@ test("un anuncio del panel usa su propio texto y un tipo desconocido no rompe el
     }),
   ).toEqual({ title: "NotesIA", body: "Tienes un aviso nuevo" });
 });
+
+test("la racha ya no existe: su tipo de aviso se envía sin detalle propio", () => {
+  expect(
+    pushMessage({
+      type: "streak_at_risk" as never,
+      activityTitle: null,
+      referenceAt: new Date("2026-10-02T05:00:00Z"),
+      timeZone: zone,
+      now,
+    }),
+  ).toEqual({ title: "NotesIA", body: "Tienes un aviso nuevo" });
+});

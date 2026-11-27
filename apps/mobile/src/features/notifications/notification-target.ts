@@ -2,8 +2,7 @@
 export type NotificationTarget =
   | { screen: "ActivityForm"; id: string; label: string }
   | { screen: "Reports"; label: string }
-  | { screen: "Agenda"; label: string }
-  | { screen: "Home"; label: string };
+  | { screen: "Agenda"; label: string };
 
 export function notificationTarget(notice: {
   type?: string | null;
@@ -15,6 +14,5 @@ export function notificationTarget(notice: {
     return { screen: "ActivityForm", id: notice.activityId, label: "Abrir tarea" };
   if (notice.reportId) return { screen: "Reports", label: "Ver mi reporte" };
   if (notice.planId) return { screen: "Agenda", label: "Abrir agenda" };
-  if (notice.type === "streak_at_risk") return { screen: "Home", label: "Ir al inicio" };
   return null;
 }

@@ -58,7 +58,7 @@ Una lista de tareas informa qué hay que hacer, pero no responde si el tiempo di
 - planificación determinística, edición de borradores e historial de planes;
 - planificación automática del worker para usuarios con onboarding terminado;
 - temporizador, tiempo manual, progreso y estadísticas;
-- riesgo actual, avisos, rachas y descansos de racha;
+- riesgo actual y avisos;
 - asistente de IA con acciones propuestas que el usuario revisa;
 - notificaciones internas y push mediante Firebase Cloud Messaging;
 - exportación y solicitud de eliminación de cuenta;
@@ -135,7 +135,6 @@ flowchart LR
 | RF-ACT-06 | Crear series diarias o semanales de hasta 60 instancias. |
 | RF-TIME-01 | Iniciar una sola sesión de tiempo abierta por usuario y detenerla con tiempo del servidor. |
 | RF-TIME-02 | Registrar tiempo manual y consultar estadísticas en rangos de hasta 31 días. |
-| RF-STRK-01 | Calcular racha actual, mejor racha, semana y semanas perfectas respetando días de descanso. |
 
 ### 6.3 Horario, planificación y riesgo
 
@@ -164,7 +163,7 @@ flowchart LR
 | RF-AI-04 | Proponer de una a ocho subtareas sin crearlas automáticamente. |
 | RF-AI-05 | Asistir en onboarding y conversación con acciones estructuradas revisables. |
 | RF-AI-06 | Aplicar timeout, presupuesto diario, validación, costo y fallback configurado. |
-| RF-NOT-01 | Mantener un buzón de avisos de plan, plazo, bloque, riesgo, racha, reporte y anuncio. |
+| RF-NOT-01 | Mantener un buzón de avisos de plan, plazo, bloque, riesgo, reporte y anuncio. |
 | RF-NOT-02 | Registrar dispositivos y entregar push si FCM está habilitado. |
 | RF-REP-01 | Permitir al estudiante crear y consultar reportes. |
 | RF-ADM-01 | Permitir a soporte atender reportes y consultar usuarios. |
@@ -266,7 +265,7 @@ flowchart TB
 | `apps/api` | Autenticación, autorización, validación, transacciones, dominio, contratos y auditoría. | Toda entrada del cliente se considera no confiable. |
 | `apps/worker` | Procesos diferidos, correo, push, planificación, riesgo, limpieza y eliminación. | Reintentos acotados; no registra payloads privados. |
 | `packages/contracts` | DTO, esquemas Zod, errores y paginación. | No contiene filas ORM ni secretos. |
-| `packages/domain` | Lógica pura de disponibilidad, planificación, recurrencia, riesgo, tiempo, racha y mensajes push. | Sin IO ni dependencia de proveedor. |
+| `packages/domain` | Lógica pura de disponibilidad, planificación, recurrencia, riesgo, tiempo y mensajes push. | Sin IO ni dependencia de proveedor. |
 | `packages/db` | Repositorios, transacciones, cifrado, migraciones y PostgreSQL. | Consultas personales siempre acotadas por usuario. |
 | `packages/config` | Lectura y validación de configuración. | Falla temprano ante configuración inválida. |
 | `packages/observability` | trazas, métricas, logs y alertas operativas. | Solo campos permitidos; sin PII ni cuerpos. |
@@ -472,7 +471,7 @@ Esta conducta está implementada en `apps/worker/src/auto-planner.ts`, pero cont
 | CU-08 | Estudiante | Registrar hora ocupada | Intervalo que el planificador descuenta. |
 | CU-09 | Estudiante | Generar y aplicar plan | Plan validado, activo y con historial. |
 | CU-10 | Estudiante | Registrar tiempo | Sesión o entrada manual asociada a actividad. |
-| CU-11 | Estudiante | Consultar progreso/riesgo | Métricas, racha, trabajo no asignado y alertas. |
+| CU-11 | Estudiante | Consultar progreso/riesgo | Métricas, trabajo no asignado y alertas. |
 | CU-12 | Estudiante | Usar asistente | Respuesta y acciones propuestas para revisión. |
 | CU-13 | Estudiante | Gestionar privacidad | Consentimiento, exportación y eliminación. |
 | CU-14 | Estudiante | Reportar un problema | Ticket visible para soporte. |
@@ -579,7 +578,6 @@ Ejemplo:
 | Planes | preview, plan activo, historial, detalle, bloques, apply y reject |
 | Riesgo | `GET /risk-assessments` |
 | Tiempo | lista, sesión activa, start, stop, manual y estadísticas |
-| Racha | `GET /streak` |
 | Avisos | lista, contador, leído, todos leídos y preferencias |
 | Push | lista, registro y baja en `/me/push-devices` |
 | IA | sugerencias por caso, onboarding, sesiones, turnos y decisiones del asistente |
@@ -623,7 +621,6 @@ Las rutas de auth, admin, IA, consentimiento, exportación y eliminación tienen
 | Avisos | `bandeja_salida`, `notificaciones`, `dispositivos_push`, `envios_push`, `anuncios` |
 | Privacidad/soporte | `documentos_privacidad`, `consentimientos`, `solicitudes_eliminacion`, `reportes`, `historial_reportes` |
 | Operación | `claves_idempotencia`, `auditoria`, `latido_procesos`, `configuracion_sistema` |
-| Racha | `dias_racha`, `progreso_descanso_racha` |
 
 ### 14.3 Restricciones destacadas
 
@@ -638,7 +635,7 @@ Las rutas de auth, admin, IA, consentimiento, exportación y eliminación tienen
 - actividad, evento, regla y perfil con versión positiva;
 - credenciales, push y tokens cifrados antes de persistir.
 
-Las 66 migraciones de `packages/db/migrations` son la fuente de verdad evolutiva. `database/schema.sql` es un DDL histórico incompleto y no representa por sí solo el estado actual.
+Las 69 migraciones de `packages/db/migrations` son la fuente de verdad evolutiva. `database/schema.sql` es un DDL histórico incompleto y no representa por sí solo el estado actual.
 
 ## 15. Offline y sincronización móvil
 
@@ -748,7 +745,7 @@ El worker también:
 
 - entrega correos de verificación y recuperación;
 - recalcula riesgo cada 15 minutos o tras cambios;
-- crea recordatorios de plazo, bloque, riesgo y racha;
+- crea recordatorios de plazo, bloque y riesgo;
 - ejecuta planificación automática;
 - procesa eliminaciones vencidas;
 - reconcilia reservas de IA abandonadas;
@@ -835,7 +832,7 @@ El script `./iniciar-notesia-local.sh` prepara la ejecución local coordinada. M
 
 | Nivel | Cobertura esperada |
 |---|---|
-| Unitarias | disponibilidad, tiempo, recurrencia, planificación, riesgo, racha, mensajes push, configuración y validadores |
+| Unitarias | disponibilidad, tiempo, recurrencia, planificación, riesgo, mensajes push, configuración y validadores |
 | Integración PostgreSQL | repositorios, transacciones, outbox, idempotencia, auth, planes, riesgo, notificaciones, IA y acceso cruzado |
 | Componentes móvil | formularios, loading, vacío, error, offline, navegación, accesibilidad y conflictos |
 | Componentes admin | permisos, formularios, claves write-only, confirmaciones, filtros y paginación |

@@ -12,7 +12,6 @@ const sheetNames: Record<string, string> = {
   activityHistory: "Historial de tareas",
   subtasks: "Subtareas",
   calendarEvents: "Horas ocupadas",
-  streakDays: "Racha",
   reports: "Reportes",
   assistantSessions: "Conversaciones con el asistente",
   availabilityRules: "Disponibilidad",

@@ -353,7 +353,6 @@ export const notifications = domainSchema.table("notificaciones", {
       "deadline_reminder",
       "block_reminder",
       "risk_alert",
-      "streak_at_risk",
       "report_updated",
       "announcement",
     ],

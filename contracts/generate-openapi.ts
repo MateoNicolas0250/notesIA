@@ -232,7 +232,6 @@ add("GET", "/v1/calendar-events", "calendarEventPageSchema");
 add("GET", "/v1/calendar-events/:id", "calendarEventSchema");
 add("POST", "/v1/calendar-events", "calendarEventSchema", "calendarEventCreateSchema", [200, 201]);
 add("PATCH", "/v1/calendar-events/:id", "calendarEventSchema", "calendarEventUpdateSchema");
-add("GET", "/v1/streak", "streakSchema");
 add("GET", "/v1/ai/assistant/suggestions", "assistantSuggestionsSchema");
 add("GET", "/v1/admin/assistant-suggestions", "adminAssistantSuggestionListSchema");
 add(

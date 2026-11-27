@@ -454,11 +454,19 @@ test("summary counts today, pending, in progress and overdue for the owner only"
 
   const weekly = body as unknown as {
     week: { days: Array<{ date: string; completed: number; due: number }> };
-    streakDays: number;
   };
   expect(weekly.week.days).toHaveLength(7);
   expect(weekly.week.days.map((row) => row.date)).toContain(body.day);
-  expect(weekly.streakDays).toBeGreaterThanOrEqual(0);
+  // El resumen conserva todo lo demás y ya no habla de racha.
+  expect(Object.keys(body).sort()).toEqual([
+    "categories",
+    "day",
+    "dueToday",
+    "inProgress",
+    "overdue",
+    "pending",
+    "week",
+  ]);
 
   const other = await app.request("/v1/activities/summary", { headers: { cookie: cookieB } });
   const otherBody = (await other.json()) as {
@@ -467,29 +475,5 @@ test("summary counts today, pending, in progress and overdue for the owner only"
   };
   expect(otherBody.pending).toBe(0);
   expect(otherBody.week.due).toBe(0);
-  const ownStreak = await app.request("/v1/streak", { headers: { cookie: cookieA } });
-  const otherStreak = await app.request("/v1/streak", { headers: { cookie: cookieB } });
-  expect(ownStreak.status).toBe(200);
-  expect(otherStreak.status).toBe(200);
-  expect((await ownStreak.json()).todayRest).toBe(false);
-  expect((await otherStreak.json()).todayRest).toBe(true);
-
-  // Una tarea abierta para otro día no exige completar algo hoy.
-  const futureTask = await app.request("/v1/activities", {
-    method: "POST",
-    headers: jsonHeaders(cookieB),
-    body: JSON.stringify({
-      id: crypto.randomUUID(),
-      kind: "exam",
-      title: "Examen próximo",
-      description: null,
-      priority: "medium",
-      startAfterAt: null,
-      deadlineAt: new Date(Date.now() + 3 * 86_400_000).toISOString(),
-      estimatedMinutes: null,
-    }),
-  });
-  expect(futureTask.status).toBe(201);
-  const futureStreak = await app.request("/v1/streak", { headers: { cookie: cookieB } });
-  expect((await futureStreak.json()).todayRest).toBe(true);
+  expect((await app.request("/v1/streak", { headers: { cookie: cookieA } })).status).toBe(404);
 });

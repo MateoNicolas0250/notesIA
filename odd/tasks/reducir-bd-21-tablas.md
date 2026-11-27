@@ -1,6 +1,6 @@
 # Reducir la base de datos de 51 a 22 tablas
 Rama `feature/reducir-bd-21` · entrega `ask-on-risk`, todo se acumula en esta rama y pasa junto a `main` al final (L18) · pronóstico 11 000–16 000 líneas cambiadas · pruebas: `bun run test` y las de cada app.
-Estado: T0 y T1 verificadas y guardadas (L15–L21); sigue T2.
+Estado: T0–T2 verificadas y guardadas (L15–L24); sigue T3.
 
 ## Specs
 - **S1** Motivo: «Me acaban de decir que toca hacer más pequeña la bd»; «dicen que hay demasiadas tablas, que está muy grande la bd».
@@ -25,8 +25,8 @@ Estado: T0 y T1 verificadas y guardadas (L15–L21); sigue T2.
 ## Tasks
 Cada tarea incluye migración (desde 0067), traspaso, pruebas, contratos y documentación, y deja build y pruebas en verde. Ruta: por decidir. «quedan» = tablas al terminar.
 - [x] **T0** Prueba de migración con datos + quitar `verificaciones` · quedan 50 · S4, S7 · bajo · delegada (contexto largo) · commit `eb3fb0c`
-- [x] **T1** Primero endurecer la prueba de datos (A1, L16); luego `auditoria` única (copiar detalle) · 49 · S4, S5 · alto · delegada (contexto largo)
-- [ ] **T2** Racha y cursor · 47 · S6 · medio
+- [x] **T1** Primero endurecer la prueba de datos (A1, L16); luego `auditoria` única (copiar detalle) · 49 · S4, S5 · alto · delegada (contexto largo) · commit `3b8fd87`
+- [x] **T2** Racha y cursor · 47 · S6 · medio · delegada (contexto largo)
 - [ ] **T3** Excepciones, ventanas y series · 44 · S6, S8 · medio
 - [ ] **T4** Historial y tiempo registrado · 42 · S6, S8 · alto
 - [ ] **T5** `configuracion_ia` y sugerencias · 38 · S3, S6 · alto
@@ -62,3 +62,6 @@ Orden obligatorio: T1 antes de T5 y T10; T2 antes de T4.
 - **L19** T1 (escritor): `0068_unir_auditoria.sql` y `packages/db/src/audit.ts`; quedan 49 tablas. A1 de L16 atendido (campo `relocated` en el caso de datos). Informa 13/13 en la prueba de datos (repetida por la sesión principal), 178 correctas y los 2 fallos conocidos. Para T5: las sugerencias de auditoría aún se leen de su tabla (`detalle` guarda el texto de acciones nuevas); decidir qué mostrar al retirarla. Verificación independiente en curso.
 - **L20** Riesgo: `iniciar-notesia-local.sh` (línea 107) ejecuta `db:migrate:local`. Con la carpeta del usuario en esta rama, arrancar aplicaría migraciones destructivas a `notesia_dev`. Avisado el usuario. Tras verificar y guardar T1: devolver su carpeta a `main` y seguir en un worktree aparte (actualizar la ruta `REPO` del ejecutor aislado).
 - **L21** Verificador independiente de T1: sin bloqueantes. Filas y permisos conservados, reversión igual al esquema de 0067, pantalla de auditoría igual (comparada en el repositorio, no por HTTP), 426 de 427 columnas protegidas (3 excepciones documentadas; la restante es generada), 178 correctas y los 2 fallos conocidos. **Antes de producción:** (1) forzar o comprobar `read committed`: con `repeatable read` 0068 puede perder sin aviso una fila confirmada mientras espera el bloqueo (igual que A3 de 0067); (2) detener o actualizar juntos API y worker al migrar; (3) respaldo previo. Avisos menores: el CHECK de `detalle` solo valida `kind` y un documento mal formado rompería `listAudit`; la reversión pierde el texto histórico de sugerencias editadas; la prueba de datos no detecta reducir precisión o truncar textos largos, ni la falta del bloqueo en la auditoría de eliminación; `MODELO_ER.drawio` desactualizado.
+- **L22** Separación hecha (L20 resuelto): la carpeta del usuario `notesIA` volvió a `main` (`76c3590`, migraciones hasta 0066). El trabajo sigue en el worktree `../notesIA-reducir-bd` (rama `feature/reducir-bd-21`, sin `.env`). El ejecutor aislado apunta al worktree. No se sabe si el usuario ejecutó el arranque mientras su carpeta estuvo en la rama.
+- **L23** T2 (escritor): `0069_quitar_racha.sql`; quedan 47 tablas; la prueba de datos declara `deletedRows`. Informa 169 correctas y solo los 2 fallos conocidos (se quitaron 11 pruebas de racha y se añadieron 2). La sesión principal repitió la prueba de datos: 17/17. Pendiente de vista: Inicio y borrado de tarea en el teléfono, ficha de usuario en el panel. Quedan menciones en `MODELO_ER.drawio`, el `.docx` y un icono sin uso. Verificación independiente en curso.
+- **L24** Verificador independiente de T2: sin bloqueantes. Solo se borran avisos y envíos de racha; resto de API, planificador y push igual a `3b8fd87`; 169 correctas y los 2 fallos conocidos; móvil 29/29, panel 5/5. **Antes de producción (amplía L21):** detener API y worker durante la migración (se reprodujeron dos interbloqueos 40P01, sin pérdida) y publicar juntos API, worker, panel y APK. Restos: `MODELO_ER.drawio`, `fire: Flame` en `core/theme/icons.tsx` y el `.docx` sin revisar. Pendiente de vista en teléfono y panel.

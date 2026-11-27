@@ -94,7 +94,8 @@ test("la lista muestra el texto de cada aviso, abre lo que avisa y tolera tipos 
 });
 
 test("el push y la lista abren lo mismo", () => {
-  expect(notificationTarget({ type: "streak_at_risk" })).toMatchObject({ screen: "Home" });
+  // La racha ya no existe: un push atrasado de ese tipo no apunta a ninguna pantalla propia.
+  expect(notificationTarget({ type: "streak_at_risk" })).toBeNull();
   expect(notificationTarget({ type: "report_updated", reportId: "r" })).toMatchObject({
     screen: "Reports",
   });

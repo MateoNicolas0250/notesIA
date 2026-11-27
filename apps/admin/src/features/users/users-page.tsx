@@ -249,9 +249,6 @@ function UserDetailDialog({
                 </DetailRow>
                 <DetailRow label="Horas ocupadas">{data.counts.commitments}</DetailRow>
                 <DetailRow label="Tramos de horario de estudio">{data.counts.studyHours}</DetailRow>
-                <DetailRow label="Racha actual">
-                  {data.counts.streakDays} {data.counts.streakDays === 1 ? "día" : "días"}
-                </DetailRow>
                 <DetailRow label="Dispositivos con notificaciones">
                   {data.counts.pushDevices}
                 </DetailRow>

@@ -16,11 +16,6 @@ export const studyHoursInfo: HeaderInfo = {
   text: "Marca las franjas en que aceptarías estudiar y las horas en que estás ocupado. La app propone sesiones solo en el tiempo que queda libre. El máximo diario limita cuánto estudio te propone.",
 };
 
-export const streakInfo: HeaderInfo = {
-  title: "¿Qué es la racha?",
-  text: "Suma un día cuando completas una tarea. Solo necesitas completar una si alguna pendiente vence hoy. Los días sin tareas pendientes que venzan se pausan: no suman ni rompen la racha, aunque tengas tareas para fechas futuras. Si terminas una tarea antes de su plazo, ese día también suma.",
-};
-
 export const agendaInfo: HeaderInfo = {
   title: "¿Qué ves en la agenda?",
   text: "Tu día a día en un solo lugar: horas ocupadas, entregas de tareas y sesiones de estudio. Elige un día arriba o toca el mes y año para saltar a otra fecha. Puedes editar las horas ocupadas desde Horario.",
