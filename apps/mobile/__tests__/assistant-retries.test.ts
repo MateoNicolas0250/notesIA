@@ -1,4 +1,5 @@
 import { createActivity } from "@/core/api/activities";
+import { OfflineQueuedError } from "@/core/api/api-error";
 import { createCalendarEvent } from "@/core/api/calendar-events";
 import { createSubtask } from "@/core/api/subtasks";
 import { applyAssistantAction } from "@/features/ai/assistant-actions";
@@ -62,4 +63,36 @@ test("dos propuestas distintas no comparten ids de subtareas", async () => {
   await applyAssistantAction(action, actionId);
   await applyAssistantAction(action, "9a7e4b12-6c3d-4f81-8b20-5d1c0e9a4c17");
   expect(new Set(sentIds(createSubtask, 1)).size).toBe(4);
+});
+
+const threeSubtasks = {
+  type: "create_subtasks",
+  activityId: "a1",
+  subtasks: [{ title: "Uno" }, { title: "Dos" }, { title: "Tres" }],
+} as unknown as Action;
+const sentTitles = () =>
+  (createSubtask as jest.Mock).mock.calls.map((call) => (call[1] as { title: string }).title);
+
+test("sin conexión, todas las subtareas propuestas quedan en la cola", async () => {
+  (createSubtask as jest.Mock).mockRejectedValue(new OfflineQueuedError());
+  await expect(applyAssistantAction(threeSubtasks, actionId)).rejects.toBeInstanceOf(
+    OfflineQueuedError,
+  );
+  expect(sentTitles()).toEqual(["Uno", "Dos", "Tres"]);
+});
+
+test("si la conexión se corta a medias, las restantes también quedan en la cola", async () => {
+  (createSubtask as jest.Mock)
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValue(new OfflineQueuedError());
+  await expect(applyAssistantAction(threeSubtasks, actionId)).rejects.toBeInstanceOf(
+    OfflineQueuedError,
+  );
+  expect(sentTitles()).toEqual(["Uno", "Dos", "Tres"]);
+});
+
+test("un error que no es de conexión sigue deteniendo las subtareas", async () => {
+  (createSubtask as jest.Mock).mockRejectedValue(new Error("rechazada"));
+  await expect(applyAssistantAction(threeSubtasks, actionId)).rejects.toThrow("rechazada");
+  expect(sentTitles()).toEqual(["Uno"]);
 });

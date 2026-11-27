@@ -8,6 +8,7 @@ import {
   updateActivity,
   updateActivityProgress,
 } from "@/core/api/activities";
+import { OfflineQueuedError } from "@/core/api/api-error";
 import {
   createCalendarEvent,
   deleteCalendarEvent,
@@ -62,10 +63,19 @@ export async function applyAssistantAction(action: AssistantAction, actionId: st
       const current = await getActivity(action.activityId);
       return deleteActivity(action.activityId, current.version, uuidv4());
     }
-    case "create_subtasks":
+    case "create_subtasks": {
+      // Sin conexión cada alta queda en la cola y lanza: se encolan todas antes de avisarlo.
+      let queued: OfflineQueuedError | null = null;
       for (const [index, subtask] of action.subtasks.entries())
-        await createSubtask(action.activityId, { id: stepId(actionId, index), ...subtask });
+        try {
+          await createSubtask(action.activityId, { id: stepId(actionId, index), ...subtask });
+        } catch (error) {
+          if (!(error instanceof OfflineQueuedError)) throw error;
+          queued = error;
+        }
+      if (queued) throw queued;
       return;
+    }
     case "create_event":
       return createCalendarEvent({ id: actionId, ...action.event });
     case "update_event": {
