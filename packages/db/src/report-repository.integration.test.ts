@@ -33,6 +33,11 @@ test("a student reports, support replies and resolves, and the student is notifi
        VALUES ($1, 'Prueba reportes', $2, true)`,
       [id, `report-${label}-${id}@example.test`],
     );
+  await pool.query(
+    `INSERT INTO dominio.dispositivos_push (id, usuario_id, plataforma, token_cifrado)
+     VALUES ($1, $2, 'android', $3)`,
+    [crypto.randomUUID(), studentId, Buffer.from("cifrado-de-prueba")],
+  );
   const input = {
     id: crypto.randomUUID(),
     type: "bug" as const,
@@ -73,8 +78,9 @@ test("a student reports, support replies and resolves, and the student is notifi
     "replied",
   ]);
   const notices = await pool.query(
-    "SELECT 1 FROM dominio.notificaciones WHERE usuario_id = $1 AND tipo = 'report_updated'",
+    `SELECT envio_estado AS push, envio_disponible_en <= now() AS ready
+     FROM dominio.notificaciones WHERE usuario_id = $1 AND tipo = 'report_updated'`,
     [studentId],
   );
-  expect(notices.rowCount).toBe(1);
+  expect(notices.rows).toEqual([{ push: "pending", ready: true }]);
 });

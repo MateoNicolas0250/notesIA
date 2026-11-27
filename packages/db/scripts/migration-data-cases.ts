@@ -3,6 +3,7 @@
 import { expect } from "bun:test";
 import type { Client } from "pg";
 import { createAiKeyCipher } from "../../../apps/api/src/modules/ai/key-cipher";
+import { createPushTokenCipher } from "../src/push-crypto";
 
 type Row = Record<string, unknown>;
 /** Datos por tabla ("esquema.tabla"): columnas comparadas y filas. */
@@ -91,6 +92,191 @@ export const RETIRED_AI_USE_CASES = [
   "extract_activity",
   "propose_subtasks",
 ];
+
+/** Estudiantes de 0074: con push y tres teléfonos, y con avisos en la app pero sin push. */
+export const PUSH_USER = "a0000000-0000-4000-8000-000000000071";
+export const NO_PUSH_USER = "a0000000-0000-4000-8000-000000000072";
+export const PUSH_CIPHER = createPushTokenCipher(Buffer.alloc(32, 9).toString("base64"));
+const PUSH_PHONES = ["phone-1", "phone-2", "phone-3"] as const;
+const phoneId = (index: number) => `c4000000-0000-4000-8000-00000000007${index + 1}`;
+export const PUSH_TOKENS: readonly string[] = PUSH_PHONES;
+/** Aviso `number` del estudiante con push. */
+export const pushNotice = (number: number) =>
+  `c6000000-0000-4000-8000-0000000000${String(number).padStart(2, "0")}`;
+/** Plan `number` de 0074; cada evento de la bandeja de salida necesita el suyo. */
+export const pushPlan = (number: number) =>
+  `b7000000-0000-4000-8000-0000000007${String(number).padStart(2, "0")}`;
+
+type SeededJob = {
+  phone: number;
+  state: "pending" | "sending" | "done" | "dead";
+  attempts: number;
+  /** Expresión SQL. */
+  available: string;
+  lease?: string;
+  sentAt?: string;
+  trace?: string;
+};
+const at = (time: string) => `'2026-01-12T${time}Z'`;
+const pending = (phone: number, attempts: number, available: string, trace?: string) =>
+  ({ phone, state: "pending", attempts, available, trace }) satisfies SeededJob;
+const sending = (phone: number, attempts: number, available: string, lease: string) =>
+  ({ phone, state: "sending", attempts, available, lease }) satisfies SeededJob;
+const sent = (phone: number, attempts: number, sentAt: string) =>
+  ({ phone, state: "done", attempts, available: at("06:00:00"), sentAt }) satisfies SeededJob;
+const suppressed = (phone: number, attempts: number) =>
+  ({ phone, state: "done", attempts, available: at("06:10:00") }) satisfies SeededJob;
+const dead = (phone: number) =>
+  ({ phone, state: "dead", attempts: 10, available: at("06:20:00") }) satisfies SeededJob;
+
+/** Envíos de cada aviso al aplicar 0074, uno por teléfono. */
+const PUSH_JOBS: Record<number, SeededJob[]> = {
+  1: [pending(0, 3, at("09:00:00.500001"), "a"), pending(1, 5, at("08:00:00.250002"), "b")],
+  2: [sent(0, 1, at("08:30:00.000003")), pending(1, 2, at("08:00:00"))],
+  3: [suppressed(0, 1), pending(1, 2, at("08:00:00"))],
+  4: [dead(0), pending(1, 4, "'2099-01-01T00:00:00.123456Z'", "c")],
+  5: [dead(0), dead(1)],
+  6: [suppressed(0, 2), suppressed(1, 1)],
+  7: [sending(0, 2, at("05:00:00"), "'2099-01-01T00:00:00Z'"), pending(1, 1, at("07:30:00"))],
+  8: [
+    sending(0, 4, at("07:00:00.000008"), at("10:05:00")),
+    sending(1, 2, at("07:10:00"), at("10:09:00.000008")),
+  ],
+  9: [dead(0), sent(1, 3, at("08:45:00"))],
+  10: [],
+  11: [sent(0, 2, at("08:50:00")), sent(1, 1, at("08:40:00"))],
+  12: [pending(2, 0, at("07:45:00"))],
+  13: [sending(2, 6, at("07:20:00"), "'2099-01-02T00:00:00.000013Z'")],
+};
+
+type PushState = {
+  state: string | null;
+  attempts: number;
+  available: string | null;
+  lease: string | null;
+  sentAt: string | null;
+  trace: string | null;
+};
+const push = (
+  state: string | null,
+  attempts = 0,
+  available: string | null = null,
+  extra: Partial<PushState> = {},
+): PushState => ({ state, attempts, available, lease: null, sentAt: null, trace: null, ...extra });
+const utc = (time: string) => `2026-01-12 ${time}+00`;
+/**
+ * Lo que queda en cada aviso. Un solo éxito o un envío ya descartado termina el aviso; si no,
+ * sigue pendiente con el primer envío programado y los intentos del que menos llevaba.
+ */
+export const EXPECTED_PUSH: Record<number, PushState> = {
+  1: push("pending", 3, utc("08:00:00.250002"), { trace: "b" }),
+  2: push("done", 2, utc("06:00:00"), { sentAt: utc("08:30:00.000003") }),
+  3: push("done", 2, utc("06:10:00")),
+  4: push("pending", 4, "2099-01-01 00:00:00.123456+00", { trace: "c" }),
+  5: push("dead", 10, utc("06:20:00")),
+  6: push("done", 2, utc("06:10:00")),
+  7: push("pending", 1, utc("07:30:00")),
+  // Dos envíos a medias: se reserva hasta que venza el último arrendamiento.
+  8: push("sending", 2, utc("07:00:00.000008"), { lease: utc("10:09:00.000008") }),
+  9: push("done", 10, utc("06:00:00"), { sentAt: utc("08:45:00") }),
+  10: push(null),
+  11: push("done", 2, utc("06:00:00"), { sentAt: utc("08:40:00") }),
+  12: push("pending", 0, utc("07:45:00")),
+  13: push("sending", 6, utc("07:20:00"), { lease: "2099-01-02 00:00:00.000013+00" }),
+};
+
+export async function pushState(db: Client, ids: string[]) {
+  const result = await db.query<PushState & { id: string }>(
+    `select id, envio_estado as state, envio_intentos as attempts,
+       envio_disponible_en::text as available, envio_arrendado_hasta::text as lease,
+       enviado_en::text as "sentAt", left(traza_id, 1) as trace
+     from dominio.notificaciones where id = any($1::uuid[])`,
+    [ids],
+  );
+  return Object.fromEntries(result.rows.map(({ id, ...row }) => [id, row]));
+}
+
+const sqlJob = (notice: number, job: SeededJob) =>
+  `(gen_random_uuid(), '${PUSH_USER}', '${phoneId(job.phone)}', '${pushNotice(notice)}',
+    '${job.state}', ${job.attempts}, ${job.available}, ${job.lease ?? "null"},
+    ${job.sentAt ?? "null"}, ${job.trace ? `repeat('${job.trace}', 32)` : "null"},
+    ${job.trace ? `repeat('${job.trace}', 16)` : "null"})`;
+
+/** Evento de la bandeja de salida del plan `plan`. */
+const outboxEvent = (user: string, plan: number, state: string, age: string, trace = "null") =>
+  `('${user}', 'plan.applied', '${pushPlan(plan)}', '${state}',
+    ${state === "dead" ? 10 : 3}, now() + interval '30 minutes', now() - interval '${age}',
+    ${state === "done" ? "now()" : "null"}, ${trace === "null" ? "null" : `repeat('${trace}', 32)`},
+    ${trace === "null" ? "null" : `repeat('${trace}', 16)`})`;
+
+const PUSH_SEED = `
+  insert into autenticacion.usuarios (id, nombre, correo, correo_verificado) values
+    ('${PUSH_USER}', 'Push Sintético', 'push@example.test', true),
+    ('${NO_PUSH_USER}', 'Sin Push Sintético', 'sin-push@example.test', true);
+  update dominio.perfiles_usuario set zona_horaria = 'Etc/UTC'
+  where usuario_id in ('${PUSH_USER}', '${NO_PUSH_USER}');
+  update dominio.preferencias_usuario set push_habilitado = true where usuario_id = '${PUSH_USER}';
+  update dominio.preferencias_usuario set push_habilitado = false
+  where usuario_id = '${NO_PUSH_USER}';
+  insert into dominio.dispositivos_push (usuario_id, id, plataforma, token_cifrado) values
+    ${PUSH_PHONES.map(
+      (token, index) =>
+        `('${PUSH_USER}', '${phoneId(index)}', 'android', '\\x${PUSH_CIPHER.encrypt(
+          PUSH_USER,
+          phoneId(index),
+          token,
+        ).toString("hex")}')`,
+    ).join(",\n    ")},
+    ('${NO_PUSH_USER}', '${phoneId(8)}', 'android', '\\x06ff');
+  insert into dominio.actividades (id, usuario_id, tipo, titulo, prioridad)
+  values ('b1000000-0000-4000-8000-000000000071', '${PUSH_USER}', 'academic_task',
+    'Informe push', 'medium');
+  insert into dominio.planes
+    (id, usuario_id, estado, version_algoritmo, revision_origen, fecha_desde, fecha_hasta,
+     sesion_minima, sesion_maxima, maximo_diario)
+  select v.id::uuid, v.usuario::uuid, 'superseded', 'synthetic-2', 1, '2026-01-12',
+    '2026-01-19', 25, 90, 240
+  from (values
+    ('${pushPlan(1)}', '${PUSH_USER}'), ('${pushPlan(2)}', '${PUSH_USER}'),
+    ('${pushPlan(3)}', '${PUSH_USER}'), ('${pushPlan(4)}', '${NO_PUSH_USER}'),
+    ('${pushPlan(5)}', 'a0000000-0000-4000-8000-000000000001'),
+    ('${pushPlan(6)}', '${PUSH_USER}')
+  ) as v (id, usuario);
+  -- Recordatorios recientes y todavía vigentes: que no se reenvíen no se debe a su antigüedad.
+  insert into dominio.notificaciones
+    (id, usuario_id, tipo, actividad_id, referencia_en, leida_en, version)
+  select v.id::uuid, '${PUSH_USER}', 'deadline_reminder',
+    'b1000000-0000-4000-8000-000000000071', now() + make_interval(days => 30, mins => v.number),
+    case when v.number = 2 then now() end, case when v.number = 2 then 2 else 1 end
+  from (values ${Object.keys(PUSH_JOBS)
+    .filter((number) => number !== "12")
+    .map((number) => `('${pushNotice(Number(number))}', ${number})`)
+    .join(", ")}) as v (id, number);
+  -- 1: pendiente, de un plan ya avisado cuyo push no ha salido (aviso 12).
+  -- 2: pendiente y reciente. 3: pendiente desde hace días. 4: pendiente sin push.
+  -- 5: pendiente de quien apagó los avisos. 6: agotado.
+  insert into dominio.bandeja_salida
+    (usuario_id, tipo_evento, plan_id, estado, intentos, disponible_en, creado_en,
+     procesado_en, traza_id, span_origen_id) values
+    ${outboxEvent(PUSH_USER, 1, "done", "1 hour")},
+    ${outboxEvent(PUSH_USER, 2, "pending", "1 hour", "d")},
+    ${outboxEvent(PUSH_USER, 3, "pending", "3 days")},
+    ${outboxEvent(NO_PUSH_USER, 4, "pending", "1 hour")},
+    ${outboxEvent("a0000000-0000-4000-8000-000000000001", 5, "pending", "1 hour")},
+    ${outboxEvent(PUSH_USER, 6, "dead", "1 hour")};
+  insert into dominio.notificaciones (id, usuario_id, tipo, evento_salida_id, plan_id)
+  select '${pushNotice(12)}', usuario_id, 'plan_applied', id, plan_id
+  from dominio.bandeja_salida where plan_id = '${pushPlan(1)}';
+  insert into dominio.envios_push
+    (id, usuario_id, dispositivo_id, notificacion_id, estado, intentos, disponible_en,
+     arrendado_hasta, enviado_en, traza_id, span_origen_id) values
+    ${Object.entries(PUSH_JOBS)
+      .flatMap(([notice, jobs]) => jobs.map((job) => sqlJob(Number(notice), job)))
+      .join(",\n    ")};
+`;
+
+/** Planes cuyo aviso seguía en la bandeja de salida y 0074 debe crear. */
+const DELIVERED_BY_0074 = [pushPlan(2), pushPlan(3), pushPlan(4)];
 
 export const migrationDataCases: MigrationDataCase[] = [
   {
@@ -534,5 +720,74 @@ export const migrationDataCases: MigrationDataCase[] = [
     `,
     // Sin traspaso: el riesgo se vuelve a calcular y los planes conservan su última comprobación.
     removes: ["dominio.riesgos_plan", "dominio.riesgos_actuales", "dominio.trabajo_no_asignado"],
+  },
+  {
+    name: "T7: el envío push pasa al aviso y salen la cola push y la bandeja de salida",
+    seed: PUSH_SEED,
+    removes: [
+      "dominio.envios_push",
+      "dominio.bandeja_salida",
+      "dominio.notificaciones.evento_salida_id",
+    ],
+    // Los avisos que crea desde la bandeja de salida se comprueban aparte.
+    intendedChanges: (_expected, actual) => {
+      const notices = actual["dominio.notificaciones"];
+      if (!notices) throw new Error("Missing notifications");
+      notices.rows = notices.rows.filter((row) => !DELIVERED_BY_0074.includes(String(row.plan_id)));
+    },
+    verify: async (db) => {
+      const ids = Object.keys(EXPECTED_PUSH).map(Number);
+      expect(await pushState(db, ids.map(pushNotice))).toEqual(
+        Object.fromEntries(ids.map((id) => [pushNotice(id), EXPECTED_PUSH[id]])),
+      );
+      // Los de la semilla común y el de T6: el arrendado, el ya enviado y el pendiente.
+      const seeded = (suffix: string) => `c3000000-0000-4000-8000-0000000000${suffix}`;
+      const earlier = await pushState(db, ["01", "02", "03", "04", "e1"].map(seeded));
+      expect(earlier).toMatchObject({
+        [seeded("01")]: push(null),
+        [seeded("02")]: { state: "sending", attempts: 2, lease: "2026-01-09 00:05:00+00" },
+        [seeded("03")]: {
+          state: "done",
+          attempts: 1,
+          sentAt: "2026-01-09 23:00:00+00",
+          trace: "7",
+        },
+        [seeded("04")]: push(null),
+        [seeded("e1")]: push("pending", 1, utc("07:00:00")),
+      });
+      // Un evento pendiente no pierde su aviso; solo sale como push si es reciente.
+      const created = await db.query(
+        `select plan_id as plan, usuario_id as user, tipo as type, leida_en as "readAt",
+           version, envio_estado as push, envio_intentos as attempts,
+           envio_disponible_en <= now() as ready, left(traza_id, 1) as trace,
+           length(span_origen_id) as span
+         from dominio.notificaciones where plan_id = any($1::uuid[]) and tipo = 'plan_applied'
+         order by plan_id`,
+        [[1, 2, 3, 4, 5, 6].map(pushPlan)],
+      );
+      const notice = (
+        plan: number,
+        user: string,
+        state: string | null,
+        trace: string | null = null,
+      ) => ({
+        plan: pushPlan(plan),
+        user,
+        type: "plan_applied",
+        readAt: null,
+        version: 1,
+        push: state,
+        attempts: 0,
+        ready: state === null ? null : true,
+        trace,
+        span: trace ? 16 : null,
+      });
+      expect(created.rows).toEqual([
+        notice(1, PUSH_USER, "pending"),
+        notice(2, PUSH_USER, "pending", "d"),
+        notice(3, PUSH_USER, null),
+        notice(4, NO_PUSH_USER, null),
+      ]);
+    },
   },
 ];

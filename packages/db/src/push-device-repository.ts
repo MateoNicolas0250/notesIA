@@ -1,30 +1,14 @@
-import { currentTracePropagation, withTraceSpan } from "@notesia/observability";
-import type { Pool, PoolClient } from "pg";
+import type { Pool } from "pg";
 
-export async function queuePushForNotification(
-  client: PoolClient,
-  userId: string,
-  notificationId: string,
-) {
-  await withTraceSpan(
-    { name: "db.push.enqueue", component: "database", target: "postgresql" },
-    async () => {
-      const trace = currentTracePropagation();
-      await client.query(
-        `INSERT INTO dominio.envios_push
-           (id, usuario_id, dispositivo_id, notificacion_id, traza_id, span_origen_id)
-         SELECT gen_random_uuid(), d.usuario_id, d.id, $2, $3, $4
-         FROM dominio.dispositivos_push d
-         JOIN dominio.preferencias_usuario prefs ON prefs.usuario_id = d.usuario_id
-         WHERE d.usuario_id = $1 AND prefs.notificaciones_habilitadas
-           AND prefs.push_habilitado
-           AND d.actualizado_en >= now() - interval '30 days'
-         ON CONFLICT (notificacion_id, dispositivo_id) DO NOTHING`,
-        [userId, notificationId, trace?.traceId ?? null, trace?.spanId ?? null],
-      );
-    },
-  );
-}
+/**
+ * Condición SQL con la que un aviso nuevo sale también como push: el estudiante lo activó y usó
+ * algún teléfono en los últimos 30 días. `preferences` es el alias de `preferencias_usuario`.
+ * El aviso que no la cumple se queda solo en la app y no se envía después.
+ */
+export const wantsPushSql = (preferences: string) =>
+  `(${preferences}.push_habilitado AND EXISTS (SELECT 1 FROM dominio.dispositivos_push device
+     WHERE device.usuario_id = ${preferences}.usuario_id
+       AND device.actualizado_en >= now() - interval '30 days'))`;
 
 export function createPushDeviceRepository(pool: Pool) {
   return {

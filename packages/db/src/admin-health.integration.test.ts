@@ -116,3 +116,46 @@ test("system health aggregates recent AI failures and known cost without private
   expect(serialized).not.toContain("private-model");
   for (const id of usageIds) expect(serialized).not.toContain(id);
 });
+
+test("system health counts one push per notification and forgets old failed ones", async () => {
+  const userId = crypto.randomUUID();
+  const activityId = crypto.randomUUID();
+  await seed.query(
+    `INSERT INTO autenticacion.usuarios (id, nombre, correo, correo_verificado)
+     VALUES ($1, 'Salud sintética', $2, true)`,
+    [userId, `health-${userId}@example.test`],
+  );
+  await seed.query(
+    `INSERT INTO dominio.actividades (id, usuario_id, tipo, titulo, prioridad)
+     VALUES ($1, $2, 'academic_task', 'Informe', 'medium')`,
+    [activityId, userId],
+  );
+  const pushes: Array<[state: string | null, available: string, age: string]> = [
+    ["pending", "-10 minutes", "1 hour"],
+    ["pending", "1 hour", "1 hour"],
+    ["sending", "-1 minute", "1 hour"],
+    ["dead", "-1 minute", "29 days"],
+    ["dead", "-1 minute", "31 days"],
+    ["done", "-1 minute", "1 hour"],
+    [null, "-1 minute", "1 hour"],
+  ];
+  for (const [index, [state, available, age]] of pushes.entries())
+    await seed.query(
+      `INSERT INTO dominio.notificaciones
+         (id, usuario_id, tipo, actividad_id, referencia_en, creada_en, envio_estado,
+          envio_disponible_en)
+       VALUES (gen_random_uuid(), $1, 'deadline_reminder', $2, now() + make_interval(mins => $3),
+         now() - $4::interval, $5::text,
+         CASE WHEN $5::text IS NOT NULL THEN now() + $6::interval END)`,
+      [userId, activityId, index, age, state, available],
+    );
+  const health = await createAdminRepository(runtime, "synthetic-auth-secret").systemHealth();
+  expect(Object.keys(health.queues).sort()).toEqual(["push", "recoveryMail", "verificationMail"]);
+  expect(health.queues.push).toEqual({
+    pending: 2,
+    ready: 1,
+    inFlight: 1,
+    dead: 1,
+    oldestReadyAt: expect.any(String),
+  });
+});

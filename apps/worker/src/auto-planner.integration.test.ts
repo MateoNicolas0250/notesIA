@@ -71,10 +71,10 @@ test("the worker plans automatically after onboarding and replans when data chan
   // Nada cambió: no vuelve a planificar.
   expect((await planner.processOne(now, userId)).kind).toBe("empty");
   // Sin aviso "Plan aplicado".
-  const outbox = await pool.query("SELECT 1 FROM dominio.bandeja_salida WHERE usuario_id = $1", [
+  const notices = await pool.query("SELECT 1 FROM dominio.notificaciones WHERE usuario_id = $1", [
     userId,
   ]);
-  expect(outbox.rowCount).toBe(0);
+  expect(notices.rowCount).toBe(0);
 
   // Una tarea nueva cambia la revisión y el plan se rehace.
   await pool.query(

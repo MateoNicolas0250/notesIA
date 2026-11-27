@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { wantsPushSql } from "./push-device-repository";
 
 export type ReportType = "bug" | "suggestion" | "account" | "other";
 export type ReportStatus = "new" | "in_review" | "resolved" | "closed";
@@ -188,19 +189,14 @@ export function createReportRepository(pool: Pool) {
           (status !== current.status && (status === "resolved" || status === "closed"));
         if (notify)
           await client.query(
-            `WITH created AS (
-               INSERT INTO dominio.notificaciones (id, usuario_id, tipo, reporte_id, creada_en)
-               SELECT gen_random_uuid(), $1, 'report_updated', $2, now()
-               FROM dominio.preferencias_usuario prefs
+            `INSERT INTO dominio.notificaciones
+               (id, usuario_id, tipo, reporte_id, creada_en, envio_estado, envio_disponible_en)
+             SELECT gen_random_uuid(), $1, 'report_updated', $2, now(),
+               CASE WHEN push THEN 'pending' END, CASE WHEN push THEN now() END
+             FROM (
+               SELECT ${wantsPushSql("prefs")} AS push FROM dominio.preferencias_usuario prefs
                WHERE prefs.usuario_id = $1 AND prefs.notificaciones_habilitadas
-               RETURNING id, usuario_id
-             )
-             INSERT INTO dominio.envios_push (id, usuario_id, dispositivo_id, notificacion_id)
-             SELECT gen_random_uuid(), d.usuario_id, d.id, created.id
-             FROM created JOIN dominio.dispositivos_push d ON d.usuario_id = created.usuario_id
-             JOIN dominio.preferencias_usuario prefs ON prefs.usuario_id = d.usuario_id
-             WHERE prefs.push_habilitado AND d.actualizado_en >= now() - interval '30 days'
-             ON CONFLICT (notificacion_id, dispositivo_id) DO NOTHING`,
+             ) recipient`,
             [current.userId, id],
           );
         await client.query("COMMIT");

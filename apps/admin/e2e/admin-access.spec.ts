@@ -5,7 +5,6 @@ const health = {
   database: "ready",
   checkedAt: "2026-09-25T05:00:00.000Z",
   queues: {
-    outbox: queue,
     push: queue,
     recoveryMail: queue,
     verificationMail: queue,

@@ -8,12 +8,10 @@ const ZERO_SPAN_ID = "0".repeat(16);
 
 const spanNames = new Set([
   "api.request",
-  "db.outbox.enqueue",
   "db.push.enqueue",
   "db.query",
   "db.recovery-mail.enqueue",
   "db.verification-mail.enqueue",
-  "worker.outbox",
   "worker.push-delivery",
   "worker.recovery-mail",
   "worker.verification-mail",
@@ -28,12 +26,10 @@ export type TracePropagation = Readonly<{ traceId: string; spanId: string }>;
 export type TraceContext = TracePropagation & Readonly<{ parentSpanId: string | null }>;
 export type TraceSpanName =
   | "api.request"
-  | "db.outbox.enqueue"
   | "db.push.enqueue"
   | "db.query"
   | "db.recovery-mail.enqueue"
   | "db.verification-mail.enqueue"
-  | "worker.outbox"
   | "worker.push-delivery"
   | "worker.recovery-mail"
   | "worker.verification-mail"

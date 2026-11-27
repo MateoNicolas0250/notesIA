@@ -22,7 +22,6 @@ const emptyQueue = () => ({
 test("operational monitor evaluates health and reports only the resulting signals", async () => {
   const health: OperationalHealth = {
     queues: {
-      outbox: emptyQueue(),
       push: emptyQueue(),
       recoveryMail: emptyQueue(),
       verificationMail: emptyQueue(),

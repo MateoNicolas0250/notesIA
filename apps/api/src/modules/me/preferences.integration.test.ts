@@ -158,10 +158,8 @@ test("preferences are created with the account, private and versioned", async ()
   await scheduler.processDue(now);
   const deliveryCount = (activityId: string) =>
     pool.query<{ notices: string; pushes: string }>(
-      `SELECT count(DISTINCT n.id)::text AS notices, count(p.id)::text AS pushes
-     FROM dominio.notificaciones n LEFT JOIN dominio.envios_push p
-       ON p.notificacion_id = n.id
-     WHERE n.usuario_id = $1 AND n.actividad_id = $2`,
+      `SELECT count(*)::text AS notices, count(envio_estado)::text AS pushes
+     FROM dominio.notificaciones WHERE usuario_id = $1 AND actividad_id = $2`,
       [actorId, activityId],
     );
   expect((await deliveryCount(pushDisabledActivity)).rows[0]).toEqual({

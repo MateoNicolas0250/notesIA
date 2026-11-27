@@ -423,7 +423,6 @@ test("only an administrator can publish documents and each action is audited", a
   expect(JSON.parse(healthText)).toMatchObject({
     database: "ready",
     queues: {
-      outbox: { pending: 0, ready: 0, inFlight: 0, dead: 0 },
       push: { pending: 0, ready: 0, inFlight: 0, dead: 0 },
       recoveryMail: { pending: 1, ready: 1, inFlight: 0, dead: 0 },
       verificationMail: { pending: 0, ready: 0, inFlight: 0, dead: 0 },

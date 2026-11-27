@@ -4,7 +4,6 @@ import {
   createAiRepository,
   createIdempotencyRepository,
   createNotificationSchedulerRepository,
-  createOutboxRepository,
   createPushDeliveryRepository,
   createPushTokenCipher,
   createRecoveryMailRepository,
@@ -31,7 +30,6 @@ const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is required");
 configureTraceObserver(writeTraceObservation);
 const pool = createTracedPool(new Pool({ connectionString: databaseUrl, max: 2 }));
-const outbox = createOutboxRepository(pool);
 const scheduler = createNotificationSchedulerRepository(pool);
 const riskReassessment = createRiskReassessment(pool);
 const autoPlanner = createAutoPlanner(pool);
@@ -92,7 +90,6 @@ while (running) {
       recovery && mailSender
         ? await recovery.processOne(mailSender.recovery)
         : { kind: "empty" as const };
-    const result = await outbox.processOne();
     const planResult = await autoPlanner.processOne();
     const riskResult = await riskReassessment.processOne();
     const scheduled =
@@ -126,7 +123,6 @@ while (running) {
         nextStorageCleanup = Date.now() + 60 * 60 * 1000;
     }
     const idle =
-      result.kind === "empty" &&
       planResult.kind === "empty" &&
       riskResult.kind === "empty" &&
       verificationResult.kind === "empty" &&
@@ -143,7 +139,6 @@ while (running) {
         durationMs: Math.max(0, Math.round(performance.now() - started)),
         verification: Number(verificationResult.kind !== "empty"),
         recovery: Number(recoveryResult.kind !== "empty"),
-        outbox: Number(result.kind !== "empty"),
         plan: Number(planResult.kind !== "empty"),
         risk: Number(riskResult.kind !== "empty"),
         scheduled,

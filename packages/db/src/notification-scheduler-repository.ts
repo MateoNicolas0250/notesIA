@@ -1,5 +1,6 @@
 import { currentTracePropagation, withTraceSpan } from "@notesia/observability";
 import type { Pool, PoolClient } from "pg";
+import { wantsPushSql } from "./push-device-repository";
 
 type Candidate = {
   userId: string;
@@ -63,7 +64,8 @@ async function insertNotice(
             : "SELECT $2::uuid AS usuario_id";
       const inserted = await connection.query<{ created: number }>(
         `WITH enabled AS (
-       SELECT prefs.usuario_id FROM dominio.preferencias_usuario prefs
+       SELECT prefs.usuario_id, ${wantsPushSql("prefs")} AS push
+       FROM dominio.preferencias_usuario prefs
        JOIN dominio.perfiles_usuario profile ON profile.usuario_id = prefs.usuario_id
        WHERE prefs.usuario_id = $2 AND prefs.notificaciones_habilitadas
        FOR SHARE OF prefs, profile
@@ -71,22 +73,14 @@ async function insertNotice(
        ${eligibleSource}
      ), created AS (
        INSERT INTO dominio.notificaciones
-         (id, usuario_id, tipo, plan_id, actividad_id, bloque_id, referencia_en, creada_en)
-       SELECT $1,$2,$3,$4,$5,$6,$7,$8 FROM enabled JOIN eligible USING (usuario_id)
+         (id, usuario_id, tipo, plan_id, actividad_id, bloque_id, referencia_en, creada_en,
+          envio_estado, envio_disponible_en, traza_id, span_origen_id)
+       SELECT $1,$2,$3,$4,$5,$6,$7,$8,
+         CASE WHEN push THEN 'pending' END, CASE WHEN push THEN now() END, $9, $10
+       FROM enabled JOIN eligible USING (usuario_id)
        ON CONFLICT DO NOTHING
-       RETURNING id, usuario_id
-     ), queued AS (
-       INSERT INTO dominio.envios_push
-         (id, usuario_id, dispositivo_id, notificacion_id, traza_id, span_origen_id)
-       SELECT gen_random_uuid(), d.usuario_id, d.id, created.id, $9, $10
-       FROM created JOIN dominio.dispositivos_push d
-         ON d.usuario_id = created.usuario_id
-       JOIN dominio.preferencias_usuario prefs ON prefs.usuario_id = d.usuario_id
-       WHERE prefs.push_habilitado AND d.actualizado_en >= now() - interval '30 days'
-       ON CONFLICT (notificacion_id, dispositivo_id) DO NOTHING
        RETURNING id
-     ) SELECT (SELECT count(*)::integer FROM created) AS created,
-       (SELECT count(*)::integer FROM queued) AS queued`,
+     ) SELECT count(*)::integer AS created FROM created`,
         [
           crypto.randomUUID(),
           row.userId,

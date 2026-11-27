@@ -21,7 +21,6 @@ export const useCaseLabels = {
 } as const;
 
 export const queueLabels: Record<keyof AdminSystemHealth["queues"], string> = {
-  outbox: "Eventos internos",
   push: "Notificaciones push",
   recoveryMail: "Correos de recuperación",
   verificationMail: "Correos de verificación",

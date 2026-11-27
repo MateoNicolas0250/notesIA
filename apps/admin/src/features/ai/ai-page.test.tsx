@@ -12,7 +12,7 @@ const queue = { pending: 0, ready: 0, inFlight: 0, dead: 0, oldestReadyAt: null 
 const health = {
   database: "ready",
   checkedAt: "2026-09-25T05:00:00.000Z",
-  queues: { outbox: queue, push: queue, recoveryMail: queue, verificationMail: queue },
+  queues: { push: queue, recoveryMail: queue, verificationMail: queue },
   worker: { lastSeenAt: "2026-09-25T04:59:59.000Z", seenRecently: true },
   ai: { windowMinutes: 15, knownCostUsd: "0.000000000", uncostedRequests: 0, providers: [] },
   alerts: [],

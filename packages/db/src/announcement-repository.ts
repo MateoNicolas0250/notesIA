@@ -1,5 +1,6 @@
 import type { Pool } from "pg";
 import { recordAdminAudit } from "./audit";
+import { wantsPushSql } from "./push-device-repository";
 
 export type AnnouncementRow = {
   id: string;
@@ -91,7 +92,8 @@ export function createAnnouncementRepository(pool: Pool) {
         // aplica el envío del push, que lo pospone.
         const created = await client.query<{ created: number }>(
           `WITH recipients AS (
-             SELECT prefs.usuario_id FROM dominio.preferencias_usuario prefs
+             SELECT prefs.usuario_id, ${wantsPushSql("prefs")} AS push
+             FROM dominio.preferencias_usuario prefs
              JOIN autenticacion.usuarios u ON u.id = prefs.usuario_id
              JOIN dominio.perfiles_usuario p ON p.usuario_id = prefs.usuario_id
              WHERE prefs.notificaciones_habilitadas
@@ -100,17 +102,13 @@ export function createAnnouncementRepository(pool: Pool) {
                  AND NOT EXISTS (SELECT 1 FROM autenticacion.roles_usuario r
                    WHERE r.usuario_id = u.id))
            ), created AS (
-             INSERT INTO dominio.notificaciones (id, usuario_id, tipo, anuncio_id, creada_en)
-             SELECT gen_random_uuid(), usuario_id, 'announcement', $1, now() FROM recipients
+             INSERT INTO dominio.notificaciones
+               (id, usuario_id, tipo, anuncio_id, creada_en, envio_estado, envio_disponible_en)
+             SELECT gen_random_uuid(), usuario_id, 'announcement', $1, now(),
+               CASE WHEN push THEN 'pending' END, CASE WHEN push THEN now() END
+             FROM recipients
              ON CONFLICT DO NOTHING
-             RETURNING id, usuario_id
-           ), queued AS (
-             INSERT INTO dominio.envios_push (id, usuario_id, dispositivo_id, notificacion_id)
-             SELECT gen_random_uuid(), d.usuario_id, d.id, created.id
-             FROM created JOIN dominio.dispositivos_push d ON d.usuario_id = created.usuario_id
-             JOIN dominio.preferencias_usuario prefs ON prefs.usuario_id = d.usuario_id
-             WHERE prefs.push_habilitado AND d.actualizado_en >= now() - interval '30 days'
-             ON CONFLICT (notificacion_id, dispositivo_id) DO NOTHING
+             RETURNING id
            )
            SELECT count(*)::integer AS created FROM created`,
           [input.id, recipientId],

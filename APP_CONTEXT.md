@@ -223,6 +223,9 @@ otro aviso dentro del enfriamiento. Si vuelve a subir a alto antes de que venza,
 otro. Las horas de silencio retrasan el envío push, no la creación del aviso. La app no muestra
 el riesgo en pantalla: el estudiante recibe el aviso.
 
+Cada aviso queda en la app y, si el estudiante activó el push, se envía a todos sus teléfonos;
+basta un envío correcto para darlo por entregado. Aplicar un plan no genera avisos.
+
 ### IA
 
 - Toda salida se valida contra un esquema.
@@ -449,7 +452,7 @@ Cada mutación local contiene `clientMutationId`, `baseVersion`, payload y fecha
 ## 19. Observabilidad
 
 - Logs JSON con request/trace ID y redacción.
-- Métricas de latencia, error, outbox, notificaciones, IA y costo.
+- Métricas de latencia, error, envíos push y de correo, notificaciones, IA y costo.
 - Trazas API → DB → worker → proveedor.
 - Crash reporting móvil sin contenido privado.
 - Alertas por backlog, proveedor caído, costo anormal y error sostenido.

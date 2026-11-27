@@ -186,9 +186,8 @@ test("worker recalculates risk after source changes without rewriting plan histo
   });
   expect(await riskAlerts(userId)).toEqual([{ activityId, planId, createdAt: firstAt }]);
   const pushes = await pool.query(
-    `SELECT e.estado AS state FROM dominio.envios_push e
-     JOIN dominio.notificaciones n ON n.id = e.notificacion_id
-     WHERE n.usuario_id = $1 AND n.tipo = 'risk_alert'`,
+    `SELECT envio_estado AS state FROM dominio.notificaciones
+     WHERE usuario_id = $1 AND tipo = 'risk_alert'`,
     [userId],
   );
   expect(pushes.rows).toEqual([{ state: "pending" }]);
@@ -244,6 +243,34 @@ test("worker recalculates risk after source changes without rewriting plan histo
   await scheduler.processDue(completedAt);
   expect(await riskAlerts(userId)).toHaveLength(2);
   expect(await planHistory(userId)).toEqual(history);
+});
+
+test("un plan nuevo dentro del enfriamiento no repite el aviso de riesgo", async () => {
+  const { userId, activityId, planId } = await createStudent();
+  const firstAt = at("08:00:00");
+  expect(await assessor.processOne(firstAt, userId)).toMatchObject({ alerts: 1 });
+  await changeCooldown(userId, 60);
+  // Replanificar sustituye el plan activo: el enfriamiento es de la tarea, no del plan.
+  const nextPlanId = crypto.randomUUID();
+  await pool.query("UPDATE dominio.planes SET estado = 'superseded' WHERE id = $1", [planId]);
+  await pool.query(
+    `INSERT INTO dominio.planes
+       (id, usuario_id, estado, version_algoritmo, revision_origen, fecha_desde, fecha_hasta,
+        sesion_minima, sesion_maxima, maximo_diario)
+     SELECT $1, usuario_id, 'active', version_algoritmo, revision_origen, fecha_desde,
+       fecha_hasta, sesion_minima, sesion_maxima, maximo_diario
+     FROM dominio.planes WHERE id = $2`,
+    [nextPlanId, planId],
+  );
+  expect(await assessor.processOne(at("08:01:00"), userId)).toMatchObject({
+    kind: "assessed",
+    alerts: 0,
+    risk: [{ activityId, level: "high" }],
+  });
+  expect(await nextCheckAt(nextPlanId)).toBe(at("08:16:00").toISOString());
+  expect(await riskAlerts(userId)).toEqual([{ activityId, planId, createdAt: firstAt }]);
+  expect(await assessor.processOne(at("09:00:00"), userId)).toMatchObject({ alerts: 1 });
+  expect((await riskAlerts(userId)).map((alert) => alert.planId)).toEqual([planId, nextPlanId]);
 });
 
 /** Espera a que `count` consultas de esta base queden detenidas por un bloqueo. */

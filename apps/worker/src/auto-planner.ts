@@ -151,7 +151,7 @@ export function createAutoPlanner(pool: Pool) {
         })),
       });
       if (!draft) throw new Error("Automatic plan draft was not persisted");
-      const applied = await plans.apply(userId, draft.id, draft.version, { notify: false });
+      const applied = await plans.apply(userId, draft.id, draft.version);
       if (applied.kind !== "applied") {
         // Los datos cambiaron mientras se calculaba: se intenta de nuevo en la próxima vuelta.
         await plans.reject(userId, draft.id, draft.version);

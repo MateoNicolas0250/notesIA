@@ -18,6 +18,7 @@ import { createNotificationPreferenceRepository } from "../src/notification-pref
 import { createNotificationSchedulerRepository } from "../src/notification-scheduler-repository";
 import { createPreferenceRepository } from "../src/preference-repository";
 import { createProfileRepository } from "../src/profile-repository";
+import { createPushDeliveryRepository } from "../src/push-delivery-repository";
 import {
   AI_API_KEYS,
   AI_CIPHER,
@@ -27,6 +28,12 @@ import {
   migrationDataCases,
   PROGRESS_FROM_TIME,
   PROGRESS_VERSION_JUMP,
+  PUSH_CIPHER,
+  PUSH_TOKENS,
+  PUSH_USER,
+  pushNotice,
+  pushPlan,
+  pushState,
   type Snapshot,
 } from "./migration-data-cases";
 import { applyPendingMigrations, readAppliedMigrations, withTemporaryDatabase } from "./migrations";
@@ -39,6 +46,8 @@ const DROP_EXTRAS = "0070_quitar_dias_diferentes_y_series.sql";
 const DROP_HISTORY = "0071_quitar_historial_y_tiempo.sql";
 const UNIFY_AI = "0072_unir_configuracion_ia.sql";
 const DROP_RISK = "0073_quitar_tablas_de_riesgo.sql";
+const DROP_PUSH_QUEUE = "0074_quitar_cola_push_y_bandeja.sql";
+const PUSH_QUEUE_TABLES = ["dominio.bandeja_salida", "dominio.envios_push"];
 const RISK_TABLES = [
   "dominio.riesgos_actuales",
   "dominio.riesgos_plan",
@@ -2033,7 +2042,7 @@ test(
          where usuario_id = $1`,
         [muted.userId],
       );
-      await migrate(db, DROP_RISK);
+      await migrate(db);
       await withApplicationPool(db, async (pool) => {
         const assessor = createRiskReassessment(pool);
         const scheduler = createNotificationSchedulerRepository(pool);
@@ -2228,6 +2237,229 @@ test(
         const rows = await db.query(`select 1 from ${quote(table)}`);
         expect(rows.rowCount).toBe(0);
       }
+    }),
+  TIMEOUT_MS,
+);
+
+/** Envía hasta vaciar la cola y devuelve lo que salió: aviso y teléfonos. */
+async function deliverAll(db: Client) {
+  const sentTo: Record<string, string[]> = {};
+  const results: string[] = [];
+  await withApplicationPool(db, async (pool) => {
+    const deliveries = createPushDeliveryRepository(pool, PUSH_CIPHER);
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const result = await deliveries.processOne(async (token, notification) => {
+        sentTo[notification.id] = [...(sentTo[notification.id] ?? []), token].sort();
+        return "sent";
+      }, new Date("2026-10-05T12:00:00.000Z"));
+      if (result.kind === "empty") return;
+      results.push(result.kind);
+    }
+    throw new Error("The push queue never emptied");
+  });
+  return { sentTo, results };
+}
+
+async function noticeOfPlan(db: Client, plan: string) {
+  const found = await db.query<{ id: string }>(
+    "select id from dominio.notificaciones where plan_id = $1 and tipo = 'plan_applied'",
+    [plan],
+  );
+  return found.rows[0]?.id ?? "";
+}
+
+test(
+  "tras 0074 solo sale lo que seguía pendiente y nada enviado, agotado o antiguo se repite",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db);
+      const recent = await noticeOfPlan(db, pushPlan(2));
+      const every = [...PUSH_TOKENS];
+      const first = await deliverAll(db);
+      expect(first.sentTo).toEqual({
+        [pushNotice(1)]: every,
+        [pushNotice(7)]: every,
+        // Su arrendamiento ya había vencido: el código anterior también lo reintentaba.
+        [pushNotice(8)]: every,
+        [pushNotice(12)]: every,
+        [recent]: every,
+      });
+      // Los otros dos que salen de la cola caducaron hace meses: se cierran sin enviarse.
+      expect(first.results.sort()).toEqual([...Array(5).fill("sent"), "suppressed", "suppressed"]);
+      // Aunque pase todo el tiempo programado, solo queda lo que aún no había salido.
+      await db.query(
+        `update dominio.notificaciones set envio_disponible_en = now(),
+           envio_arrendado_hasta = case when envio_estado = 'sending'
+             then now() - interval '1 second' end
+         where envio_estado is not null`,
+      );
+      expect((await deliverAll(db)).sentTo).toEqual({
+        [pushNotice(4)]: every,
+        [pushNotice(13)]: every,
+      });
+      expect((await pushState(db, [pushNotice(5)]))[pushNotice(5)]?.state).toBe("dead");
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0074 espera a quien estaba aplicando un plan y no pierde su aviso pendiente",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_RISK);
+      const plan = pushPlan(40);
+      await db.query(
+        `insert into dominio.planes
+           (id, usuario_id, estado, version_algoritmo, revision_origen, fecha_desde,
+            fecha_hasta, sesion_minima, sesion_maxima, maximo_diario)
+         values ($1, $2, 'draft', 'synthetic-2', 9, '2026-01-12', '2026-01-19', 25, 90, 240)`,
+        [plan, PUSH_USER],
+      );
+      // El orden con el que aplicaba el código anterior: el plan y después su evento.
+      const outcome = await migrateDuringWrite(
+        db,
+        DROP_PUSH_QUEUE,
+        (writer) =>
+          writer.query("update dominio.planes set estado = 'active' where id = $1", [plan]),
+        (writer) =>
+          writer.query(
+            `insert into dominio.bandeja_salida (usuario_id, tipo_evento, plan_id)
+             values ($1, 'plan.applied', $2)`,
+            [PUSH_USER, plan],
+          ),
+      );
+      expect(outcome).toBe("migrated");
+      const notice = await noticeOfPlan(db, plan);
+      expect((await pushState(db, [notice]))[notice]?.state).toBe("pending");
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0074 espera al worker anterior que marcaba un envío y no lo vuelve a enviar",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_RISK);
+      const outcome = await migrateDuringWrite(db, DROP_PUSH_QUEUE, (writer) =>
+        writer.query(
+          `update dominio.envios_push set estado = 'done', enviado_en = now()
+           where notificacion_id = $1`,
+          [pushNotice(12)],
+        ),
+      );
+      expect(outcome).toBe("migrated");
+      expect((await pushState(db, [pushNotice(12)]))[pushNotice(12)]).toMatchObject({
+        state: "done",
+        sentAt: expect.any(String),
+      });
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "0074 retira la cola push y la bandeja de salida sin cambiar rutinas y quedan 33 tablas",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_RISK);
+      const routines = await databaseRoutines(db);
+      await migrate(db, DROP_PUSH_QUEUE);
+      expect(await databaseRoutines(db)).toEqual(routines);
+      const tables = await columnsByTable(db);
+      expect(PUSH_QUEUE_TABLES.filter((table) => tables.has(table))).toEqual([]);
+      expect(tables.size).toBe(33);
+      // Los avisos anteriores de «Plan aplicado» se quedan; la base ya no admite otra forma.
+      await expect(
+        db.query(
+          `insert into dominio.notificaciones (id, usuario_id, tipo)
+           values (gen_random_uuid(), $1, 'plan_applied')`,
+          [PUSH_USER],
+        ),
+      ).rejects.toThrow("notificaciones_forma_ck");
+      await expect(
+        db.query("update dominio.notificaciones set envio_disponible_en = null where id = $1", [
+          pushNotice(1),
+        ]),
+      ).rejects.toThrow("notificaciones_envio_ck");
+    }),
+  TIMEOUT_MS,
+);
+
+/** Todo lo que debe recuperar la reversión de 0074. */
+async function pushSchemaState(db: Client) {
+  const tables = [];
+  for (const table of [...PUSH_QUEUE_TABLES, "dominio.notificaciones"]) {
+    const structure = (await tableStructure(db, table)) as { columns: unknown[] };
+    // La columna recuperada queda al final: aquí no importa el orden.
+    tables.push({
+      ...structure,
+      columns: structure.columns.map((column) => JSON.stringify(column)).sort(),
+    });
+  }
+  return { tables, routines: await databaseRoutines(db) };
+}
+
+/** Envíos pendientes tal como los lee el código anterior, sin sus identificadores. */
+async function pendingJobs(db: Client) {
+  const result = await db.query(
+    `select notificacion_id as notice, dispositivo_id as device, estado as state,
+       intentos as attempts, disponible_en::text as available,
+       arrendado_hasta::text as lease, left(traza_id, 1) as trace
+     from dominio.envios_push where estado in ('pending', 'sending')
+       and notificacion_id::text like 'c6000000-%'
+     order by 1, 2`,
+  );
+  return result.rows;
+}
+
+test(
+  "la reversión de 0074 recupera las dos tablas y solo repone los envíos pendientes",
+  () =>
+    withSeededBaseline(async (db) => {
+      await migrate(db, DROP_RISK);
+      const original = await pushSchemaState(db);
+      await migrate(db, DROP_PUSH_QUEUE);
+      const notices = Array.from({ length: 13 }, (_, index) => pushNotice(index + 1));
+      const states = await pushState(db, notices);
+      const total = await db.query("select count(*)::int as total from dominio.notificaciones");
+      await db.query(rollbackSql(DROP_PUSH_QUEUE));
+      expect(await pushSchemaState(db)).toEqual(original);
+      expect((await readAppliedMigrations(db)).has(DROP_PUSH_QUEUE)).toBe(false);
+      expect(
+        (await db.query("select count(*)::int as total from dominio.notificaciones")).rows,
+      ).toEqual(total.rows);
+      const restored = await pendingJobs(db);
+      const open = notices.filter((id) => ["pending", "sending"].includes(states[id]?.state ?? ""));
+      // Uno por teléfono, con los intentos y la programación que tenía el aviso.
+      expect(restored).toEqual(
+        open.flatMap((id) =>
+          [1, 2, 3].map((phone) => ({
+            notice: id,
+            device: `c4000000-0000-4000-8000-00000000007${phone}`,
+            state: states[id]?.state,
+            attempts: states[id]?.attempts,
+            available: states[id]?.available,
+            lease: states[id]?.lease,
+            trace: states[id]?.trace,
+          })),
+        ),
+      );
+      const finished = await db.query(
+        `select 1 from dominio.envios_push where estado not in ('pending', 'sending')`,
+      );
+      expect(finished.rowCount).toBe(0);
+      // El código anterior exige que cada «Plan aplicado» venga de un evento ya procesado.
+      const orphans = await db.query(
+        `select 1 from dominio.notificaciones n
+         left join dominio.bandeja_salida o on o.id = n.evento_salida_id
+           and o.usuario_id = n.usuario_id and o.plan_id = n.plan_id and o.estado = 'done'
+         where n.tipo = 'plan_applied' and o.id is null`,
+      );
+      expect(orphans.rowCount).toBe(0);
+      // Volver a aplicar conserva lo pendiente.
+      await migrate(db, DROP_PUSH_QUEUE);
+      expect(await pushState(db, open)).toEqual(
+        Object.fromEntries(open.map((id) => [id, states[id]])),
+      );
     }),
   TIMEOUT_MS,
 );

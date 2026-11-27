@@ -124,7 +124,7 @@ guardándose en PostgreSQL cuando los avisos están habilitados. El programador
 vuelve a comprobar los avisos generales al insertar cada aviso, incluso si se
 desactivaron durante su búsqueda.
 `0043` añade continuidad de trazas a outbox, correos de recuperación y envíos
-push mediante dos identificadores opacos validados. Las columnas son anulables
+push (desde `0074`, en la notificación) mediante dos identificadores opacos validados. Las columnas son anulables
 para conservar trabajos existentes. La API responde un `traceparent` W3C y API y
 worker emiten spans JSON de nombres cerrados sin SQL, parámetros ni contenido
 privado. La operación y el rollback están descritos en `docs/OBSERVABILITY.md`.
@@ -313,6 +313,32 @@ Se aplica con la API y el worker detenidos, con respaldo previo (es la única co
 lo retirado) y publicando juntos API, worker y APK: una APK anterior exige `risk` y
 `unscheduled`. La reversión manual recupera las tres tablas vacías; el primer cálculo
 del código anterior puede repetir un aviso de riesgo alto dentro del enfriamiento.
+
+`0074` retira `envios_push` (la cola push) y `bandeja_salida`. Quedan 33 tablas. La cola
+sin conexión del móvil no cambia.
+
+- El estado del envío (estado, intentos, próxima fecha y arrendamiento) pasa a
+  `notificaciones`: un envío por aviso, a todos los teléfonos del estudiante, y basta un
+  éxito para terminarlo.
+- Aplicar un plan ya no crea el aviso `plan_applied`. Los anteriores se conservan y se
+  siguen mostrando.
+- Traspaso: solo vuelve a salir lo que seguía pendiente. Un aviso con algún envío ya hecho
+  o descartado queda terminado, aunque otro teléfono siguiera pendiente; si todos agotaron
+  sus intentos, queda agotado; sin envíos, no sale. Lo pendiente conserva la programación
+  del primer envío pendiente y los intentos del que menos llevaba; con solo envíos a
+  medias, se reserva hasta que venza el último arrendamiento.
+- Cada evento pendiente de la bandeja de salida crea su aviso en la app (si el estudiante
+  tiene los avisos activados); solo sale como push si es de las últimas 24 horas. Los
+  agotados no crean aviso.
+- Diferencias con lo anterior: si un teléfono recibe el aviso y otro falla, el que falló no
+  se reintenta; un teléfono registrado mientras el envío sigue pendiente también lo recibe;
+  y la salud del sistema cuenta un envío por aviso, sin la cola de eventos internos.
+
+Se aplica con la API y el worker detenidos, con respaldo previo (es la única copia del
+historial de envíos y eventos) y publicando juntos API, worker y panel: un panel anterior
+exige la cola `outbox` en la salud del sistema. La reversión manual repone un envío por
+teléfono solo para lo que seguía pendiente y un evento ya procesado por cada aviso
+`plan_applied`.
 
 `db:test:migration-data:local` crea una base temporal hasta `0066`, la llena con las
 filas sintéticas de `packages/db/scripts/migration-data-seed.sql`, aplica lo pendiente
@@ -567,7 +593,7 @@ plist y referencias del proyecto, pero no se declara un build iOS aprobado.
   quita un bloque desbloqueado del borrador. Los planes solo devuelven sus bloques;
   `POST /v1/plans/:id/apply` aplica expresamente con `version`.
   Repetir `apply` con la versión del borrador ya aplicado devuelve el plan activo
-  sin crear otro evento de outbox.
+  sin volver a aplicarlo.
   `GET /v1/plans/active`, `GET /v1/plans/history` y `GET /v1/plans/:id` consultan versiones.
   El plan activo informa `sourceRevision`, `currentSourceRevision` e `isStale` para
   mostrar cuándo sus fuentes cambiaron sin alterar el historial guardado.
@@ -631,17 +657,21 @@ datos privados. Los ciclos vacíos no generan un evento por cada sondeo.
 
 ## Avisos internos
 
-Aplicar un plan guarda `plan.applied` en `dominio.bandeja_salida` dentro de la misma
-transacción que activa la nueva versión. `apps/worker` reclama eventos pendientes
-con `FOR UPDATE SKIP LOCKED`, crea una notificación interna una sola vez y reintenta
-con backoff hasta diez intentos. Al entregar `plan.applied`, lee y bloquea la
-preferencia general dentro de la transacción: una desactivación concurrente
-confirmada antes de la entrega impide crear el aviso. El programador del worker crea
-avisos de plazo y bloque, y la comprobación de riesgo los de riesgo alto, según las
-preferencias. `GET /v1/notifications`
-lista el buzón paginado y `POST /v1/notifications/:id/read` marca leído con control
-de versión. El worker conserva exclusivamente los avisos internos; no intenta una
-entrega push externa.
+El programador del worker crea avisos de plazo y bloque, y la comprobación de riesgo los
+de riesgo alto, según las preferencias; el panel crea los anuncios y el soporte, los de
+reportes. Aplicar un plan ya no crea avisos (`0074`); los `plan_applied` anteriores se
+siguen mostrando. `GET /v1/notifications` lista el buzón paginado y
+`POST /v1/notifications/:id/read` marca leído con control de versión.
+
+El envío push es opcional y su estado vive en la propia notificación (`envio_estado`):
+queda `pending` si al crearla el estudiante tenía el push activado y algún teléfono usado
+en los últimos 30 días; si no, nunca sale. El worker reserva un aviso con
+`FOR UPDATE SKIP LOCKED` durante cinco minutos y lo envía a todos sus teléfonos: basta un
+éxito. Si ninguno lo recibe y alguno falla, reintenta con espera creciente hasta diez veces
+y queda `dead`. Las horas de silencio lo posponen 15 minutos sin gastar intentos, y no se
+envía si el aviso es de hace más de un día, si ya pasó lo que anuncia o si el estudiante
+apagó los avisos o el push. Un token que FCM declara no registrado borra ese teléfono. El
+estado del envío no cambia la versión del aviso.
 La selección descarta candidatos en horas silenciosas antes de limitar el lote,
 para que esos candidatos no retrasen avisos elegibles de otras cuentas.
 La inserción vuelve a comprobar las horas silenciosas y bloquea brevemente las

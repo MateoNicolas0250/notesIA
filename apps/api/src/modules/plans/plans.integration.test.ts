@@ -6,7 +6,6 @@ import {
   createNotificationPreferenceRepository,
   createNotificationRepository,
   createNotificationSchedulerRepository,
-  createOutboxRepository,
   createPlanRepository,
   createPreferenceRepository,
   createProfileRepository,
@@ -42,7 +41,6 @@ const activities = createActivityRepository(pool);
 const availability = createAvailabilityRepository(pool);
 const events = createCalendarEventRepository(pool);
 const plans = createPlanRepository(pool);
-const outbox = createOutboxRepository(pool);
 const scheduler = createNotificationSchedulerRepository(pool);
 const pushCipher = createPushTokenCipher(
   Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"),
@@ -299,7 +297,6 @@ test("each progress update reduces the planned work", async () => {
     headers: { cookie: cookieC },
   });
   expect(shorterRisk.status).toBe(200);
-  expect(await outbox.processOne()).toEqual({ kind: "delivered" });
   const userC = await userIdOf(emailC);
   const assess = (offset: number, time: string) =>
     assessor.processOne(new Date(on(offset, time)), userC);
@@ -550,15 +547,6 @@ test("preview, edit, apply and history require owner and fresh source revision",
   });
   expect(replayedApply.status).toBe(200);
   expect(await replayedApply.json()).toMatchObject({ status: "active", version: 3 });
-  const outboxRows = await pool.query<{ traceId: string; sourceSpanId: string }>(
-    `SELECT traza_id AS "traceId", span_origen_id AS "sourceSpanId"
-     FROM dominio.bandeja_salida WHERE plan_id = $1 AND tipo_evento = 'plan.applied'`,
-    [input.id],
-  );
-  expect(outboxRows.rows).toHaveLength(1);
-  expect(outboxRows.rows[0]).toMatchObject({ traceId: applyTraceId });
-  expect(outboxRows.rows[0]?.sourceSpanId).toMatch(/^[0-9a-f]{16}$/);
-  expect(outboxRows.rows[0]?.sourceSpanId).not.toBe(applySpanId);
   expect((await app.request("/v1/plans/active", { headers: { cookie: cookieB } })).status).toBe(
     404,
   );
@@ -649,29 +637,21 @@ test("preview, edit, apply and history require owner and fresh source revision",
     ).json(),
   ).toMatchObject({ version: 3, blocks: [] });
 
-  expect(await outbox.processOne()).toEqual({ kind: "delivered" });
-  expect(await outbox.processOne()).toEqual({ kind: "delivered" });
-  const pendingPush = await pool.query<{
-    traceId: string;
-    sourceSpanId: string;
-    outboxTraceId: string;
-    outboxSourceSpanId: string;
-  }>(
-    `SELECT push.traza_id AS "traceId", push.span_origen_id AS "sourceSpanId",
-       outbox.traza_id AS "outboxTraceId", outbox.span_origen_id AS "outboxSourceSpanId"
-     FROM dominio.envios_push push
-     JOIN dominio.notificaciones notification ON notification.id = push.notificacion_id
-     JOIN dominio.bandeja_salida outbox ON outbox.id = notification.evento_salida_id
-     WHERE push.dispositivo_id = $1`,
+  // Aplicar planes no genera avisos ni envíos.
+  expect(
+    await (await app.request("/v1/notifications", { headers: { cookie: cookieA } })).json(),
+  ).toMatchObject({ items: [] });
+  expect(await scheduler.processDue(new Date(on(0, "14:50")))).toBe(2);
+  const pendingPush = await pool.query<{ traceId: string; sourceSpanId: string }>(
+    `SELECT n.traza_id AS "traceId", n.span_origen_id AS "sourceSpanId"
+     FROM dominio.notificaciones n JOIN dominio.dispositivos_push d USING (usuario_id)
+     WHERE d.id = $1 AND n.envio_estado = 'pending'`,
     [deviceId],
   );
   expect(pendingPush.rows).toHaveLength(2);
   expect(
     pendingPush.rows.every(
-      (row) =>
-        row.traceId === row.outboxTraceId &&
-        row.sourceSpanId !== row.outboxSourceSpanId &&
-        /^[0-9a-f]{16}$/.test(row.sourceSpanId),
+      (row) => /^[0-9a-f]{32}$/.test(row.traceId) && /^[0-9a-f]{16}$/.test(row.sourceSpanId),
     ),
   ).toBe(true);
   const sentPush: string[] = [];
@@ -698,10 +678,10 @@ test("preview, edit, apply and history require owner and fresh source revision",
   const notices = await app.request("/v1/notifications", { headers: { cookie: cookieA } });
   expect(notices.status).toBe(200);
   const noticePage = (await notices.json()) as {
-    items: Array<{ id: string; planId: string; version: number; readAt: string | null }>;
+    items: Array<{ id: string; planId: string | null; version: number; readAt: string | null }>;
   };
   expect(new Set(noticePage.items.map((item) => item.planId))).toEqual(
-    new Set([input.id, nextInput.id]),
+    new Set([null, nextInput.id]),
   );
   expect(
     await (
@@ -778,7 +758,6 @@ test("preview, edit, apply and history require owner and fresh source revision",
       })
     ).json(),
   ).toMatchObject({ version: 1, deadlineLeadMinutes: 1440 });
-  expect(await scheduler.processDue(new Date(on(0, "14:50")))).toBe(2);
   expect(await scheduler.processDue(new Date(on(0, "14:50")))).toBe(0);
   const reminders = (await (
     await app.request("/v1/notifications", {
@@ -809,12 +788,12 @@ test("preview, edit, apply and history require owner and fresh source revision",
       planId: nextInput.id,
     }),
   );
-  const queuedReminders = await pool.query<{ count: string }>(
-    `SELECT count(*)::text AS count FROM dominio.envios_push
-     WHERE dispositivo_id = $1 AND estado = 'pending'`,
-    [deviceId],
+  const queuedPushes = await pool.query<{ type: string }>(
+    `SELECT tipo AS type FROM dominio.notificaciones
+     WHERE usuario_id = $1 AND envio_estado = 'pending'`,
+    [userA],
   );
-  expect(Number(queuedReminders.rows[0]?.count)).toBe(3);
+  expect(queuedPushes.rows).toEqual([{ type: "risk_alert" }]);
   const preferenceInput = {
     minSessionMinutes: 25,
     maxSessionMinutes: 90,
@@ -855,6 +834,12 @@ test("preview, edit, apply and history require owner and fresh source revision",
   ).toEqual({ kind: "suppressed" });
   expect(calledWhileDisabled).toBe(false);
   expect((await changeChannel(true, true, 2)).status).toBe(200);
+  await pool.query(
+    `INSERT INTO dominio.actividades (id, usuario_id, tipo, titulo, prioridad, fecha_limite)
+     VALUES (gen_random_uuid(), $1, 'academic_task', 'Lectura', 'medium', $2)`,
+    [userA, on(0, "16:00")],
+  );
+  expect(await scheduler.processDue(new Date(on(0, "14:50")))).toBe(1);
   expect(await pushDeliveries.processOne(async () => "unregistered", pushNow)).toEqual({
     kind: "invalidated",
   });
@@ -903,72 +888,4 @@ test("preview, edit, apply and history require owner and fresh source revision",
       })
     ).status,
   ).toBe(409);
-
-  const quietDeviceId = crypto.randomUUID();
-  expect(
-    (
-      await app.request("/v1/me/push-devices", {
-        method: "POST",
-        headers: headers(cookieA),
-        body: JSON.stringify({
-          id: quietDeviceId,
-          platform: "android",
-          token: `push-test-token-${crypto.randomUUID()}`,
-        }),
-      })
-    ).status,
-  ).toBe(200);
-  expect((await changeChannel(false, true, 3)).status).toBe(200);
-  const inboxOnlyId = crypto.randomUUID();
-  const inboxOnlyPreview = await app.request("/v1/plans/preview", {
-    method: "POST",
-    headers: headers(cookieA),
-    body: JSON.stringify({ ...input, id: inboxOnlyId }),
-  });
-  expect(inboxOnlyPreview.status).toBe(201);
-  expect(
-    (
-      await app.request(`/v1/plans/${inboxOnlyId}/apply`, {
-        method: "POST",
-        headers: headers(cookieA),
-        body: JSON.stringify({ version: 1 }),
-      })
-    ).status,
-  ).toBe(200);
-  expect(await outbox.processOne()).toEqual({ kind: "delivered" });
-  const inboxOnly = await pool.query<{ notices: string; pushes: string }>(
-    `SELECT count(DISTINCT n.id)::text AS notices, count(p.id)::text AS pushes
-     FROM dominio.notificaciones n LEFT JOIN dominio.envios_push p
-       ON p.notificacion_id = n.id
-     WHERE n.plan_id = $1`,
-    [inboxOnlyId],
-  );
-  expect(inboxOnly.rows[0]).toEqual({ notices: "1", pushes: "0" });
-
-  expect((await changeChannel(false, false, 4)).status).toBe(200);
-  const mutedId = crypto.randomUUID();
-  expect(
-    (
-      await app.request("/v1/plans/preview", {
-        method: "POST",
-        headers: headers(cookieA),
-        body: JSON.stringify({ ...input, id: mutedId }),
-      })
-    ).status,
-  ).toBe(201);
-  expect(
-    (
-      await app.request(`/v1/plans/${mutedId}/apply`, {
-        method: "POST",
-        headers: headers(cookieA),
-        body: JSON.stringify({ version: 1 }),
-      })
-    ).status,
-  ).toBe(200);
-  expect(await outbox.processOne()).toEqual({ kind: "delivered" });
-  const mutedNotices = await pool.query<{ count: string }>(
-    `SELECT count(*)::text AS count FROM dominio.notificaciones WHERE plan_id = $1`,
-    [mutedId],
-  );
-  expect(mutedNotices.rows[0]?.count).toBe("0");
 });

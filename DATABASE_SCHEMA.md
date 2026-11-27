@@ -77,7 +77,7 @@ La migración 0072 unió `proveedores_ia` y `rutas_ia` en `configuracion_ia` y r
 | Tabla | Función |
 |---|---|
 | `preferencias_notificacion` | Preferencias por tipo. |
-| `notificaciones` | Programación, envío y lectura. |
+| `notificaciones` | Aviso en la app, lectura y estado de su envío push. |
 | `anuncios` | Avisos escritos desde el panel, para un estudiante o para todos; cada uno crea una notificación por destinatario y queda en la auditoría. |
 | `sesiones_asistente` | Conversaciones con el asistente (mensajes en `contenido` jsonb); una activa por estudiante, las cerradas quedan en el servidor. |
 | `reportes` | Problemas y sugerencias del estudiante; los atiende soporte. |
@@ -86,13 +86,14 @@ La migración 0072 unió `proveedores_ia` y `rutas_ia` en `configuracion_ia` y r
 | `registros_consentimiento` | Decisiones inmutables. |
 | `solicitudes_eliminacion_cuenta` | Flujo de borrado. |
 
+La migración 0074 retiró la cola push (`envios_push`) y `bandeja_salida`. El envío pasa a `notificaciones`: `envio_estado` (`pending`, `sending`, `done`, `dead` o NULL si el aviso no sale como push), `envio_intentos`, `envio_disponible_en`, `envio_arrendado_hasta`, `enviado_en` y la traza (`traza_id`, `span_origen_id`). Hay un envío por aviso, a todos los teléfonos, y basta un éxito. Los avisos `plan_applied` dejan de crearse y los existentes se conservan. Solo vuelve a salir lo que seguía pendiente y los eventos pendientes crean antes su aviso (reglas y diferencias en `docs/LOCAL_DEVELOPMENT.md`). Lo demás queda solo en el respaldo; la reversión recupera las dos tablas y repone solo los envíos pendientes.
+
 ### Operación
 
 | Tabla | Función |
 |---|---|
 | `auditoria` | Acciones sensibles. `categoria = 'admin'`: acciones del panel con actor, afectado y `detalle` (documento, proveedor de IA o sugerencia). `categoria = 'deletion'`: eliminación de cuentas sin identificadores directos, purgada al vencer su retención. Cada categoría tiene su forma por CHECK y la aplicación solo lee y añade. La migración 0068 unió `auditoria_admin` y `auditoria_eliminaciones`. |
 | `claves_idempotencia` | Deduplicación de mutaciones. |
-| `eventos_salida` | Entrega fiable a worker. |
 | `configuracion_sistema` | Configuración global no secreta. |
 
 ## Relaciones

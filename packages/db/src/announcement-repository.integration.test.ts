@@ -52,15 +52,12 @@ test("un aviso a un estudiante queda en su historial, encola el push y se audita
   expect(sent.row.recipients).toBe(1);
   expect(sent.row.recipientEmail).toBe(`announcement-${studentId}@example.test`);
 
-  const notice = await pool.query<{ id: string; pushes: number }>(
-    `SELECT n.id, (SELECT count(*)::integer FROM dominio.envios_push e
-       WHERE e.notificacion_id = n.id) AS pushes
-     FROM dominio.notificaciones n
-     WHERE n.usuario_id = $1 AND n.tipo = 'announcement' AND n.anuncio_id = $2`,
+  const notice = await pool.query<{ push: string | null }>(
+    `SELECT envio_estado AS push FROM dominio.notificaciones
+     WHERE usuario_id = $1 AND tipo = 'announcement' AND anuncio_id = $2`,
     [studentId, id],
   );
-  expect(notice.rows).toHaveLength(1);
-  expect(notice.rows[0]?.pushes).toBe(1);
+  expect(notice.rows).toEqual([{ push: "pending" }]);
   const audit = await pool.query(
     `SELECT detalle FROM dominio.auditoria
      WHERE categoria = 'admin' AND actor_id = $1 AND accion = 'announcement.sent'
@@ -122,7 +119,19 @@ test("un aviso a todos no llega a cuentas suspendidas ni con avisos apagados", a
     const active = crypto.randomUUID();
     const muted = crypto.randomUUID();
     const suspended = crypto.randomUUID();
-    for (const id of [active, muted, suspended]) await createUser(id, "Prueba", client);
+    const withoutPush = crypto.randomUUID();
+    for (const id of [active, muted, suspended, withoutPush])
+      await createUser(id, "Prueba", client);
+    for (const id of [active, muted, suspended, withoutPush])
+      await client.query(
+        `INSERT INTO dominio.dispositivos_push (id, usuario_id, plataforma, token_cifrado)
+         VALUES ($1, $2, 'android', $3)`,
+        [crypto.randomUUID(), id, Buffer.from(id)],
+      );
+    await client.query(
+      "UPDATE dominio.preferencias_usuario SET push_habilitado = false WHERE usuario_id = $1",
+      [withoutPush],
+    );
     await client.query(
       "UPDATE dominio.preferencias_usuario SET notificaciones_habilitadas = false WHERE usuario_id = $1",
       [muted],
@@ -138,12 +147,15 @@ test("un aviso a todos no llega a cuentas suspendidas ni con avisos apagados", a
       recipientEmail: null,
     });
     if (sent.kind !== "sent") throw new Error("no se envió");
-    const reached = await client.query<{ usuario_id: string }>(
-      `SELECT usuario_id FROM dominio.notificaciones
+    const reached = await client.query<{ usuario_id: string; push: string | null }>(
+      `SELECT usuario_id, envio_estado AS push FROM dominio.notificaciones
        WHERE anuncio_id = $1 AND usuario_id = ANY($2::uuid[])`,
-      [id, [active, muted, suspended]],
+      [id, [active, muted, suspended, withoutPush]],
     );
-    expect(reached.rows.map((row) => row.usuario_id)).toEqual([active]);
+    expect(Object.fromEntries(reached.rows.map((row) => [row.usuario_id, row.push]))).toEqual({
+      [active]: "pending",
+      [withoutPush]: null,
+    });
   } finally {
     await client.query("ROLLBACK").catch(() => {});
     client.release();

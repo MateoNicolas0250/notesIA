@@ -89,7 +89,6 @@ export type WorkerObservation =
       durationMs: number;
       verification: number;
       recovery: number;
-      outbox: number;
       plan: number;
       risk: number;
       scheduled: number;
@@ -112,7 +111,6 @@ export function writeWorkerObservation(
         ? {
             verification: event.verification,
             recovery: event.recovery,
-            outbox: event.outbox,
             plan: event.plan,
             risk: event.risk,
             scheduled: event.scheduled,

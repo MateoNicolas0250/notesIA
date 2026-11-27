@@ -214,25 +214,20 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
       }
     },
     async systemHealth() {
-      const [outbox, push, recoveryMail, verificationMail, heartbeat, aiProviders, aiCost] =
+      const [push, recoveryMail, verificationMail, heartbeat, aiProviders, aiCost] =
         await Promise.all([
           pool.query<QueueCounts>(
-            `SELECT count(*) FILTER (WHERE estado = 'pending')::text AS pending,
-             count(*) FILTER (WHERE estado = 'pending' AND disponible_en <= now())::text AS ready,
-             '0'::text AS "inFlight",
-             count(*) FILTER (WHERE estado = 'dead')::text AS dead,
-             min(disponible_en) FILTER (WHERE estado = 'pending' AND disponible_en <= now())
-               AS "oldestReadyAt"
-           FROM dominio.bandeja_salida`,
-          ),
-          pool.query<QueueCounts>(
-            `SELECT count(*) FILTER (WHERE estado = 'pending')::text AS pending,
-             count(*) FILTER (WHERE estado = 'pending' AND disponible_en <= now())::text AS ready,
-             count(*) FILTER (WHERE estado = 'sending')::text AS "inFlight",
-             count(*) FILTER (WHERE estado = 'dead')::text AS dead,
-             min(disponible_en) FILTER (WHERE estado = 'pending' AND disponible_en <= now())
-               AS "oldestReadyAt"
-           FROM dominio.envios_push`,
+            // Un envío por aviso. Los agotados dejan de contarse a los 30 días.
+            `SELECT count(*) FILTER (WHERE envio_estado = 'pending')::text AS pending,
+             count(*) FILTER (WHERE envio_estado = 'pending'
+               AND envio_disponible_en <= now())::text AS ready,
+             count(*) FILTER (WHERE envio_estado = 'sending')::text AS "inFlight",
+             count(*) FILTER (WHERE envio_estado = 'dead'
+               AND creada_en > now() - interval '30 days')::text AS dead,
+             min(envio_disponible_en) FILTER (WHERE envio_estado = 'pending'
+               AND envio_disponible_en <= now()) AS "oldestReadyAt"
+           FROM dominio.notificaciones
+           WHERE envio_estado IN ('pending', 'sending', 'dead')`,
           ),
           pool.query<QueueCounts>(
             `SELECT count(*) FILTER (WHERE estado = 'pending')::text AS pending,
@@ -280,7 +275,6 @@ export function createAdminRepository(pool: Pool, authSecret: string) {
         ]);
       return {
         queues: {
-          outbox: toQueueCounts(outbox.rows[0]),
           push: toQueueCounts(push.rows[0]),
           recoveryMail: toQueueCounts(recoveryMail.rows[0]),
           verificationMail: toQueueCounts(verificationMail.rows[0]),

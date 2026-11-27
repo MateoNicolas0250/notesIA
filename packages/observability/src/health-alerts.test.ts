@@ -12,23 +12,26 @@ const empty = () => ({
 test("health alerts flag stalled and dead queues without payloads or identities", () => {
   const health: OperationalHealth = {
     queues: {
-      outbox: { ...empty(), pending: 1, ready: 1, oldestReadyAt: "2026-09-24T11:54:00.000Z" },
       push: { ...empty(), pending: 100, ready: 100, oldestReadyAt: "2026-09-24T11:59:00.000Z" },
       recoveryMail: { ...empty(), dead: 1 },
-      verificationMail: empty(),
+      verificationMail: {
+        ...empty(),
+        pending: 1,
+        ready: 1,
+        oldestReadyAt: "2026-09-24T11:54:00.000Z",
+      },
     },
     worker: { lastSeenAt: null, seenRecently: false },
     ai: { windowMinutes: 15, knownCostUsd: "0.000000000", uncostedRequests: 0, providers: [] },
   };
   expect(evaluateHealthAlerts(health, new Date("2026-09-24T12:00:00.000Z"))).toEqual([
     { code: "WORKER_UNAVAILABLE", queue: null },
-    { code: "QUEUE_BACKLOG", queue: "outbox" },
     { code: "QUEUE_BACKLOG", queue: "push" },
     { code: "QUEUE_DEAD", queue: "recoveryMail" },
+    { code: "QUEUE_BACKLOG", queue: "verificationMail" },
   ]);
   health.worker.seenRecently = true;
-  health.queues.outbox = { ...empty(), pending: 1 };
-  health.queues.push = empty();
+  health.queues.push = { ...empty(), pending: 1 };
   health.queues.recoveryMail = empty();
   health.queues.verificationMail = empty();
   expect(evaluateHealthAlerts(health, new Date("2026-09-24T12:00:00.000Z"))).toEqual([]);
@@ -37,7 +40,6 @@ test("health alerts flag stalled and dead queues without payloads or identities"
 test("health alerts distinguish unavailable providers, sustained errors and configured cost", () => {
   const health: OperationalHealth = {
     queues: {
-      outbox: empty(),
       push: empty(),
       recoveryMail: empty(),
       verificationMail: empty(),

@@ -10,7 +10,7 @@ import {
   createCalendarEventRepository,
   createNotificationPreferenceRepository,
   createNotificationRepository,
-  createOutboxRepository,
+  createNotificationSchedulerRepository,
   createPlanRepository,
   createPreferenceRepository,
   createPrivacyRepository,
@@ -51,7 +51,6 @@ const fixedNow = new Date("2026-09-24T12:00:00.000Z");
 let seed: Pool | undefined;
 let runtime: Pool | undefined;
 let app: ReturnType<typeof createApp>;
-let outbox: ReturnType<typeof createOutboxRepository>;
 let created = false;
 
 beforeAll(async () => {
@@ -92,7 +91,6 @@ beforeAll(async () => {
   const events = createCalendarEventRepository(runtime);
   const plans = createPlanRepository(runtime);
   const ai = createAiRepository(runtime);
-  outbox = createOutboxRepository(runtime);
   app = createApp(
     async () => {},
     auth.auth.handler,
@@ -219,16 +217,25 @@ test("a student can consent, plan, work, see risk and revoking AI blocks the app
   ).toBe(120);
   const apply = await post(`/v1/plans/${draft.id}/apply`, { version: draft.version });
   expect(apply.status).toBe(200);
-  expect(await outbox.processOne()).toEqual({ kind: "delivered" });
-  const notices = await app.request("/v1/notifications", { headers: { cookie } });
-  expect(notices.status).toBe(200);
-  expect(await notices.json()).toMatchObject({
-    items: [{ type: "plan_applied", planId: draft.id, title: "Plan aplicado" }],
-  });
+  // Aplicar no genera avisos: llegan los recordatorios del plazo y del primer bloque.
+  const listNotices = async () => {
+    const response = await app.request("/v1/notifications", { headers: { cookie } });
+    expect(response.status).toBe(200);
+    return ((await response.json()) as { items: Array<{ type: string; planId: string | null }> })
+      .items;
+  };
+  expect(await listNotices()).toEqual([]);
+  if (!runtime) throw new Error("Missing runtime pool");
+  const remindAt = new Date("2026-09-28T13:50:00.000Z");
+  expect(await createNotificationSchedulerRepository(runtime).processDue(remindAt)).toBe(2);
+  expect((await listNotices()).map((item) => [item.type, item.planId]).sort()).toEqual([
+    ["block_reminder", draft.id],
+    ["deadline_reminder", null],
+  ]);
   const unread = async () =>
     (await app.request("/v1/notifications/unread-count", { headers: { cookie } })).json();
-  expect(await unread()).toEqual({ count: 1 });
-  const readAll = await post("/v1/notifications/read-all", { until: new Date().toISOString() });
+  expect(await unread()).toEqual({ count: 2 });
+  const readAll = await post("/v1/notifications/read-all", { until: remindAt.toISOString() });
   expect(readAll.status).toBe(200);
   expect(await readAll.json()).toEqual({ count: 0 });
   expect(await unread()).toEqual({ count: 0 });

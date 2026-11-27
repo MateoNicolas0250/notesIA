@@ -115,8 +115,7 @@ type QueueName = keyof AdminSystemHealth["queues"];
 type QueueHealth = AdminSystemHealth["queues"][QueueName];
 
 const queueDescriptions: Record<QueueName, string> = {
-  outbox: "Eventos que la API deja para el worker, como avisar que se aplicó un plan.",
-  push: "Notificaciones push pendientes de enviar a los teléfonos (una por dispositivo).",
+  push: "Avisos pendientes de enviar como notificación push a los teléfonos (uno por aviso).",
   recoveryMail: "Correos para restablecer la contraseña.",
   verificationMail: "Correos para verificar la cuenta después del registro.",
 };
@@ -179,9 +178,9 @@ function QueueActions({
                     <>
                       <p className="font-medium">Hay elementos agotados</p>
                       <p className="text-muted-foreground">
-                        Revisa los registros del worker. Si el fallo ya se corrigió (por ejemplo, la
-                        configuración del correo), los agotados son viejos y se pueden limpiar de la
-                        base de datos.
+                        {name === "push"
+                          ? "Revisa los registros del worker. Dejan de contarse solos a los 30 días. No los borres de la base de datos: cada uno es un aviso del estudiante."
+                          : "Revisa los registros del worker. Si el fallo ya se corrigió (por ejemplo, la configuración del correo), los agotados son viejos y se pueden limpiar de la base de datos."}
                       </p>
                     </>
                   ) : (

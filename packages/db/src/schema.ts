@@ -211,26 +211,6 @@ export const idempotencyKeys = domainSchema.table("claves_idempotencia", {
   expiresAt: timestamp("expira_en", { withTimezone: true }).notNull(),
 });
 
-export const outboxEvents = domainSchema.table("bandeja_salida", {
-  id: bigint("id", { mode: "bigint" }).primaryKey().generatedAlwaysAsIdentity(),
-  userId: uuid("usuario_id")
-    .notNull()
-    .references(() => authUsers.id, { onDelete: "cascade" }),
-  eventType: text("tipo_evento", { enum: ["plan.applied"] }).notNull(),
-  planId: uuid("plan_id")
-    .notNull()
-    .references(() => plans.id, { onDelete: "cascade" }),
-  status: text("estado", { enum: ["pending", "done", "dead"] })
-    .notNull()
-    .default("pending"),
-  attempts: integer("intentos").notNull().default(0),
-  availableAt: timestamp("disponible_en", { withTimezone: true }).notNull().defaultNow(),
-  createdAt: timestamp("creado_en", { withTimezone: true }).notNull().defaultNow(),
-  processedAt: timestamp("procesado_en", { withTimezone: true }),
-  traceId: char("traza_id", { length: 32 }),
-  sourceSpanId: char("span_origen_id", { length: 16 }),
-});
-
 export const announcements = domainSchema.table("anuncios", {
   id: uuid("id").primaryKey(),
   authorId: uuid("autor_id").references(() => authUsers.id, { onDelete: "set null" }),
@@ -246,9 +226,6 @@ export const notifications = domainSchema.table("notificaciones", {
   userId: uuid("usuario_id")
     .notNull()
     .references(() => authUsers.id, { onDelete: "cascade" }),
-  outboxEventId: bigint("evento_salida_id", { mode: "bigint" }).references(() => outboxEvents.id, {
-    onDelete: "cascade",
-  }),
   type: text("tipo", {
     enum: [
       "plan_applied",
@@ -268,4 +245,12 @@ export const notifications = domainSchema.table("notificaciones", {
   readAt: timestamp("leida_en", { withTimezone: true }),
   version: integer("version").notNull().default(1),
   createdAt: timestamp("creada_en", { withTimezone: true }).notNull().defaultNow(),
+  // Envío push del aviso; sin estado, no sale como push.
+  pushStatus: text("envio_estado", { enum: ["pending", "sending", "done", "dead"] }),
+  pushAttempts: integer("envio_intentos").notNull().default(0),
+  pushAvailableAt: timestamp("envio_disponible_en", { withTimezone: true }),
+  pushLeasedUntil: timestamp("envio_arrendado_hasta", { withTimezone: true }),
+  pushSentAt: timestamp("enviado_en", { withTimezone: true }),
+  traceId: char("traza_id", { length: 32 }),
+  sourceSpanId: char("span_origen_id", { length: 16 }),
 });

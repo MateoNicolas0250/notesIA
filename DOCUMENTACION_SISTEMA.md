@@ -84,7 +84,7 @@ Una lista de tareas informa qué hay que hacer, pero no responde si el tiempo di
 | Estudiante | Gestiona su perfil, horario, tareas, planes, IA, avisos, reportes y privacidad. Solo accede a recursos asociados a su `user_id`. |
 | Soporte | Accede al panel con MFA. Consulta usuarios y gestiona reportes. No administra proveedores, roles ni documentos. |
 | Administrador | Accede al panel con MFA y sesión reciente. Gestiona cuentas, roles, IA, avisos, documentos, auditoría y salud. |
-| Worker | Procesa outbox, correo, push, avisos programados, planificación, riesgo, eliminación y limpieza. |
+| Worker | Procesa correo, push, avisos programados, planificación, riesgo, eliminación y limpieza. |
 | Proveedor de IA | OpenAI, Anthropic o DeepSeek, siempre detrás de `AiGateway`. |
 | SMTP | Entrega verificación y recuperación cuando está configurado. |
 | Firebase Cloud Messaging | Entrega push cuando existe configuración válida. |
@@ -155,7 +155,7 @@ flowchart LR
 |---|---|
 | RF-AI-05 | Asistir en onboarding y conversación con acciones estructuradas revisables. |
 | RF-AI-06 | Aplicar timeout, presupuesto diario, validación y costo, con alternativa manual si no responde. |
-| RF-NOT-01 | Mantener un buzón de avisos de plan, plazo, bloque, riesgo, reporte y anuncio. |
+| RF-NOT-01 | Mantener un buzón de avisos de plazo, bloque, riesgo, reporte y anuncio, y conservar los anteriores de plan aplicado. |
 | RF-NOT-02 | Registrar dispositivos y entregar push si FCM está habilitado. |
 | RF-REP-01 | Permitir al estudiante crear y consultar reportes. |
 | RF-ADM-01 | Permitir a soporte atender reportes y consultar usuarios. |
@@ -273,7 +273,6 @@ flowchart LR
     UC --> D[Servicio de dominio puro]
     UC --> REP[Repositorio scoped por user_id]
     REP --> TX[Transacción PostgreSQL]
-    TX --> OB[Outbox si aplica]
     UC --> DTO[DTO público]
     DTO --> RES[JSON o Problem Details]
 ```
@@ -596,7 +595,7 @@ Las rutas de auth, admin, IA, consentimiento, exportación y eliminación tienen
 | Horario | `eventos_calendario`, `reglas_disponibilidad` |
 | Planificación | `revisiones_planificacion`, `planes`, `bloques_plan`, `planificacion_automatica` |
 | IA | `configuracion_ia`, `uso_ia`, `sesiones_asistente` |
-| Avisos | `bandeja_salida`, `notificaciones`, `dispositivos_push`, `envios_push`, `anuncios` |
+| Avisos | `notificaciones` (incluye el estado del envío push), `dispositivos_push`, `anuncios` |
 | Privacidad/soporte | `documentos_privacidad`, `consentimientos`, `solicitudes_eliminacion`, `reportes`, `historial_reportes` |
 | Operación | `claves_idempotencia`, `auditoria`, `latido_procesos`, `configuracion_sistema` |
 
@@ -613,7 +612,7 @@ Las rutas de auth, admin, IA, consentimiento, exportación y eliminación tienen
 - actividad, evento, regla y perfil con versión positiva;
 - credenciales, push y tokens cifrados antes de persistir.
 
-Las 71 migraciones de `packages/db/migrations` son la fuente de verdad evolutiva. `database/schema.sql` es un DDL histórico incompleto y no representa por sí solo el estado actual.
+Las 74 migraciones de `packages/db/migrations` son la fuente de verdad evolutiva. `database/schema.sql` es un DDL histórico incompleto y no representa por sí solo el estado actual.
 
 ## 15. Offline y sincronización móvil
 
@@ -701,17 +700,17 @@ sequenceDiagram
     participant API as API
     participant DB as PostgreSQL
     participant W as Worker
-    participant N as Buzón
     participant F as FCM
 
-    API->>DB: Confirma mutación + evento outbox
-    W->>DB: Reclama con SKIP LOCKED
-    W->>DB: Comprueba preferencia, zona y estado actual
-    W->>N: Crea aviso idempotente
+    API->>DB: Crea el aviso de un anuncio o de un reporte
+    W->>DB: Crea recordatorios y alertas de riesgo sin duplicarlos
+    Note over DB: El envío queda pendiente solo con push activado y un teléfono reciente
     opt Push configurado
-        W->>F: Envía mensaje sin dato privado innecesario
+        W->>DB: Reserva un aviso con SKIP LOCKED
+        W->>DB: Comprueba preferencia, zona, vigencia y teléfonos
+        W->>F: Envía a cada teléfono sin dato privado innecesario
         F-->>W: Resultado
-        W->>DB: Marca done, retry o dead
+        W->>DB: Marca done (basta un éxito), reintento o dead
     end
 ```
 
@@ -733,7 +732,7 @@ El worker también:
 - propagación W3C `traceparent` y contexto asíncrono;
 - trazas entre API, PostgreSQL y worker mediante contexto persistido mínimo;
 - métricas HTTP por área, estado y duración;
-- salud de colas: pending, ready, in-flight, dead y antigüedad;
+- salud de colas (envíos push y correos): pending, ready, in-flight, dead y antigüedad;
 - salud del worker por último latido;
 - IA por proveedor: éxito, indisponibilidad, error, tokens, costo, promedio y p95;
 - alertas por worker ausente, backlog, dead letters, proveedor caído, tasa de error y costo;
@@ -807,7 +806,7 @@ El script `./iniciar-notesia-local.sh` prepara la ejecución local coordinada. M
 | Nivel | Cobertura esperada |
 |---|---|
 | Unitarias | disponibilidad, tiempo, planificación, riesgo, mensajes push, configuración y validadores |
-| Integración PostgreSQL | repositorios, transacciones, outbox, idempotencia, auth, planes, riesgo, notificaciones, IA y acceso cruzado |
+| Integración PostgreSQL | repositorios, transacciones, envíos push, idempotencia, auth, planes, riesgo, notificaciones, IA y acceso cruzado |
 | Componentes móvil | formularios, loading, vacío, error, offline, navegación, accesibilidad y conflictos |
 | Componentes admin | permisos, formularios, claves write-only, confirmaciones, filtros y paginación |
 | E2E | acceso administrativo y flujos críticos de estudiante |
@@ -863,7 +862,7 @@ Un cambio está terminado cuando satisface aceptación, validación, autorizaci�
 | Revisión de fuentes | Contador que cambia cuando una entrada de planificación se modifica. |
 | Trabajo no asignado | Minutos que el motor no pudo ubicar y su causa. |
 | Margen | Capacidad disponible menos trabajo restante. |
-| Outbox | Patrón que guarda evento y mutación de negocio en la misma transacción. |
+| Outbox | En el móvil, cola local de cambios pendientes de sincronizar. |
 | Tombstone | Marca de borrado lógico conservada para sincronización. |
 | Sesión fresca | Sesión administrativa creada después de MFA o del cambio sensible requerido. |
 | Fallback manual | Respuesta tipada que permite continuar sin IA. |
